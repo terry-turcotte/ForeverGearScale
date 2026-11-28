@@ -252,6 +252,19 @@ test("model: Vengeance stacks, exact chain", function()
     assert(math.abs(sum / N - b) < 0.05, "sim " .. sum / N .. " vs " .. b)
 end)
 
+test("model: Vengeance takes a fractional number of hits (no rounding bumps)", function()
+    -- between two whole counts, the stacks move smoothly
+    local a, b, c = M.VengeanceStacks(0.2, 15), M.VengeanceStacks(0.2, 15.5), M.VengeanceStacks(0.2, 16)
+    assert(a < b and b < c, "smooth in the number of hits")
+    -- hit weight below the cap: goes down a little with every % (fewer misses left), never jumps
+    local prev
+    for h = 0, 8, 0.5 do   -- (weights are measured with +1%: stop before the 9% cap)
+        local w = M.Weights(state({ hit = h })).hit
+        if prev then assert(w <= prev + 1e-6 and w > prev * 0.97, "hit " .. h .. ": " .. prev .. " -> " .. w) end
+        prev = w
+    end
+end)
+
 test("model: hit is worth nothing past the cap", function()
     assert(M.Weights(state({ hit = 5 })).hit > 50)
     near(M.Weights(state({ hit = 9 })).hit, 0)

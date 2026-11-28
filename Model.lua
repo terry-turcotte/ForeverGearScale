@@ -187,7 +187,7 @@ function Model.Dps(st)
     }
     local n, pc = 0, 0
     for _, e in ipairs(events) do n, pc = n + e[1], pc + e[1] * e[2] end
-    local stacks = n > 0 and Model.VengeanceStacks(pc / n, math.floor(n + 0.5)) or 0
+    local stacks = n > 0 and Model.VengeanceStacks(pc / n, n) or 0
     local veng = (t.vengeance or 0) * K.vengeancePerRank / 100 * stacks
 
     local raw = white + soc + sor + joc + hs + how
