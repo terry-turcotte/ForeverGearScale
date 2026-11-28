@@ -59,9 +59,10 @@ Model.DEFAULT_FIGHT = { judge = 9, execute = 0.2, uwStacks = 3 }
 -- A level-60 Ret with blues/epics, used when the client gives us nothing.
 function Model.DefaultState()
     return {
-        level = 60, target = 63,
+        level = 60, target = 60, charLevel = 60, mobLevel = 60,
         ap = 1100, crit = 18, hit = 3, wskill = 300, wdps = 60, speed = 3.6,
         sp = 60, spcrit = 8, spellhit = 0,
+        hp = 4500, armor = 4500, defense = 300, dodge = 5, parry = 5,
         talents = { vengeance = 0, champion = 0, sacredArbiter = 0, unsealedWrath = 0, holyStrike = 1 },
         fight = { judge = 9, execute = 0.2, uwStacks = 3 },
     }
@@ -98,7 +99,8 @@ end
 function Model.Dps(st)
     local f = st.fight or Model.DEFAULT_FIGHT
     local t = st.talents or {}
-    local level, target = st.level or 60, st.target or 63
+    local level = st.level or 60
+    local target = st.target or level
     local skill = st.wskill or level * 5
 
     -- Melee attack table (vanilla rules).
@@ -185,7 +187,7 @@ function Model.Dps(st)
     }
     local n, pc = 0, 0
     for _, e in ipairs(events) do n, pc = n + e[1], pc + e[1] * e[2] end
-    local stacks = n > 0 and Model.VengeanceStacks(pc / n, math.floor(n + 0.5)) or 0
+    local stacks = n > 0 and Model.VengeanceStacks(pc / n, n) or 0
     local veng = (t.vengeance or 0) * K.vengeancePerRank / 100 * stacks
 
     local raw = white + soc + sor + joc + hs + how
@@ -269,4 +271,104 @@ end
 function Model.PointsPerDps(st)
     local ap = perAP(st, Model.Dps(st))
     return ap and 5 / ap or nil
+end
+
+---------------------------------------------------------------- effective health
+-- The second dimension: how much raw melee damage a mob of `mobLevel` has to
+-- swing at you, on average, to kill you from full health.
+--   EH = health / (1 - armor reduction) / (average damage per swing)
+-- Armor (vanilla formula, attacker of level L):
+--   reduction = armor / (armor + 400 + 85 L), capped at 75%
+-- Average damage per swing, from the mob's attack table (one roll, in order:
+-- miss, dodge, parry, crit, crushing, normal hit), in units of a normal hit:
+--   crit x 2 + crushing x 1.5 + normal x 1
+-- so 1% more dodge pushes 1% of normal hits off the table. Block is left out
+-- (a blocked hit only loses its block value, which depends on the hit size).
+
+K.hpPerSta = 10            -- 1 Stamina = 10 health
+K.armorPerAgi = 2          -- 1 Agility = 2 armor
+K.agiPerDodge = 20         -- paladins: 20 Agility = 1% dodge
+K.defPerPct = 0.04         -- 1 defense = 0.04% miss, dodge, parry, -0.04% crit taken
+K.armorCap = 0.75          -- armor reduction cap
+K.armorBase, K.armorPerLevel = 400, 85
+K.mobMiss, K.mobCrit = 5, 5
+
+-- The mob's attack table against you: { miss, dodge, parry, crit, crush, hit }
+-- as chances (0-1). The sheet's dodge and parry are against your own level.
+function Model.MobTable(st)
+    local lvl = st.charLevel or st.level or 60
+    local mob = st.mobLevel or lvl
+    local skill = mob * 5
+    local def = st.defense or lvl * 5
+    local diff = skill - def                 -- mob skill over your defense
+    local shift = (skill - lvl * 5) * K.defPerPct
+    local miss = clamp(K.mobMiss - diff * K.defPerPct, 0, 100)
+    local dodge = clamp((st.dodge or 0) - shift, 0, 100)
+    local parry = clamp((st.parry or 0) - shift, 0, 100)
+    local crit = clamp(K.mobCrit + diff * K.defPerPct, 0, 100)
+    -- Crushing blows: only from mobs 3+ levels above you, from the level gap
+    -- (skill over your level x 5), not your defense: 15% at +3 levels.
+    local gap = skill - lvl * 5
+    local crush = gap >= 15 and clamp(gap * 2 - 15, 0, 100) or 0
+    -- One roll: what's above 100% falls off the end (hits first, then crushes, then crits).
+    local left = 100
+    local function take(x) x = math.min(x, left); left = left - x; return x / 100 end
+    local t = { miss = take(miss), dodge = take(dodge), parry = take(parry) }
+    t.crit, t.crush = take(crit), take(crush)
+    t.hit = left / 100
+    return t
+end
+
+-- EH and its parts.
+function Model.EH(st)
+    local hp = math.max(1, st.hp or 0)
+    local armor = math.max(0, st.armor or 0)
+    local mob = st.mobLevel or st.charLevel or st.level or 60
+    local k = K.armorBase + K.armorPerLevel * mob
+    local dr = math.min(K.armorCap, armor / (armor + k))
+    local t = Model.MobTable(st)
+    local perSwing = t.crit * 2 + t.crush * 1.5 + t.hit
+    local raw = hp / (1 - dr)
+    return raw / math.max(0.01, perSwing), {
+        hp = hp, armor = armor, reduction = dr, k = k, mobLevel = mob, raw = raw,
+        perSwing = perSwing, table = t, avoid = t.miss + t.dodge + t.parry,
+    }
+end
+
+-- Defensive stats that move EH, and the step used to measure each one.
+Model.EH_STEP = { sta = 10, armor = 100, agi = 10, hp = 100, def = 10, dodge = 1, parry = 1 }
+
+-- New state with the defensive stats of `d` added (sign = -1 removes them).
+function Model.ApplyEH(st, d, sign)
+    sign = sign or 1
+    local n = {}
+    for k, v in pairs(st) do n[k] = v end
+    local function g(id) return (d[id] or 0) * sign end
+    local lvl = st.charLevel or st.level or 60
+    n.hp = (st.hp or 0) + g("hp") + g("sta") * K.hpPerSta
+    n.armor = (st.armor or 0) + g("armor") + g("agi") * K.armorPerAgi
+    n.defense = (st.defense or lvl * 5) + g("def")
+    n.dodge = (st.dodge or 0) + g("dodge") + g("agi") / K.agiPerDodge + g("def") * K.defPerPct
+    n.parry = (st.parry or 0) + g("parry") + g("def") * K.defPerPct
+    return n
+end
+
+-- EH per 1 point of each defensive stat, at the current state. Raw EH, not
+-- scaled to Attack Power: 1 Stamina = 17 means it adds 17 effective health.
+function Model.EHWeights(st)
+    local base = Model.EH(st)
+    local w = {}
+    for id, step in pairs(Model.EH_STEP) do
+        w[id] = (Model.EH(Model.ApplyEH(st, { [id] = step })) - base) / step
+    end
+    return w
+end
+
+-- EH change of swapping `equipped` for `candidate` (exact, not linear), and
+-- the current EH.
+function Model.DeltaEH(st, equipped, candidate)
+    local base = Model.EH(st)
+    local d = {}
+    for id in pairs(Model.EH_STEP) do d[id] = (candidate[id] or 0) - (equipped[id] or 0) end
+    return Model.EH(Model.ApplyEH(st, d)) - base, base
 end

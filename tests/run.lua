@@ -63,8 +63,8 @@ C_Spell = { GetSpellInfo = function(name)
     if s then return { name = name, spellID = s[1] } end
 end }
 -- Character sheet: a geared level 60 Ret.
-local SHEET = { level = 60, ap = 1200, crit = 20, hit = 5, spellhit = 0, spcrit = 9, sp = 80,
-    speed = 3.6, skill = 300 }
+local SHEET = { level = 60, ap = 1200, crit = 20, hit = 2, spellhit = 0, spcrit = 9, sp = 80,
+    speed = 3.6, skill = 300, hp = 5000, armor = 5500, dodge = 0, parry = 0, def = 300 }
 function UnitLevel() return SHEET.level end
 function UnitAttackPower() return SHEET.ap - 200, 200, 0 end
 function GetCritChance() return SHEET.crit end
@@ -73,6 +73,11 @@ function GetSpellHitModifier() return SHEET.spellhit end
 function GetSpellCritChance() return SHEET.spcrit end
 function GetSpellBonusDamage() return SHEET.sp end
 function UnitAttackSpeed() return SHEET.speed end
+function UnitHealthMax() return SHEET.hp end
+function GetDodgeChance() return SHEET.dodge end
+function GetParryChance() return SHEET.parry end
+function UnitDefense() return SHEET.level * 5, SHEET.def - SHEET.level * 5 end
+function UnitArmor() return SHEET.armor - 500, SHEET.armor, SHEET.armor, 0, 0 end
 function UnitAttackBothHands() return SHEET.skill, 0 end
 function UnitDamage()   -- 60 weapon DPS at 3.6 speed, AP included
     local avg = (60 + SHEET.ap / 14) * SHEET.speed
@@ -223,6 +228,7 @@ end)
 local M = NS.Model
 local function state(over)
     local st = M.DefaultState()
+    st.target = 63   -- the mechanics tests run against a boss (hit cap 9%)
     st.talents = { vengeance = 3, champion = 5, sacredArbiter = 1, holyStrike = 1 }
     for k, v in pairs(over or {}) do st[k] = v end
     return st
@@ -244,6 +250,19 @@ test("model: Vengeance stacks, exact chain", function()
         else gap = gap + 1; if gap >= 15 then stacks, gap = 0, 0 end end
     end
     assert(math.abs(sum / N - b) < 0.05, "sim " .. sum / N .. " vs " .. b)
+end)
+
+test("model: Vengeance takes a fractional number of hits (no rounding bumps)", function()
+    -- between two whole counts, the stacks move smoothly
+    local a, b, c = M.VengeanceStacks(0.2, 15), M.VengeanceStacks(0.2, 15.5), M.VengeanceStacks(0.2, 16)
+    assert(a < b and b < c, "smooth in the number of hits")
+    -- hit weight below the cap: goes down a little with every % (fewer misses left), never jumps
+    local prev
+    for h = 0, 8, 0.5 do   -- (weights are measured with +1%: stop before the 9% cap)
+        local w = M.Weights(state({ hit = h })).hit
+        if prev then assert(w <= prev + 1e-6 and w > prev * 0.97, "hit " .. h .. ": " .. prev .. " -> " .. w) end
+        prev = w
+    end
 end)
 
 test("model: hit is worth nothing past the cap", function()
@@ -349,7 +368,8 @@ end)
 test("profile: reads the sheet and talents, live weights", function()
     local p = NS.Profile.Get()
     eq(p.specName, "Retribution")
-    eq(p.state.ap, 1200); eq(p.state.crit, 20); eq(p.state.hit, 5); eq(p.state.sp, 80); eq(p.state.target, 63)
+    eq(p.state.ap, 1200); eq(p.state.crit, 20); eq(p.state.hit, 2); eq(p.state.sp, 80)
+    eq(p.state.target, 60, "a mob of your level"); eq(p.state.mobLevel, 60)
     eq(p.state.talents.vengeance, 3); eq(p.state.talents.champion, 5); eq(p.state.talents.sacredArbiter, 1)
     eq(p.state.talents.holyStrike, 1); eq(p.state.talents.unsealedWrath, 1)
     eq(p.state.spells.sor.base, 33)
@@ -373,6 +393,46 @@ test("profile: reads the sheet and talents, live weights", function()
     SHEET.hit = 10; NS.Profile.Invalidate()
     near(NS.Profile.Get().weights.hit, 0, "capped")
     SHEET.hit = 5; NS.Profile.Invalidate()
+    near(NS.Profile.Get().weights.hit, 0, "5% is the cap vs a mob of your level")
+    SHEET.hit = 2; NS.Profile.Invalidate()
+end)
+
+test("model: effective health = health x (1 + armor / (400 + 85 x mob level)) / damage per swing", function()
+    -- armor = 5755 = K vs a level 63 mob: 50% reduction. No dodge or parry,
+    -- same level: 5% miss, 5% crit (x2), 90% hits = exactly 1 hit per swing
+    local st = state({ hp = 5000, armor = 5755, charLevel = 63, mobLevel = 63, defense = 315, dodge = 0, parry = 0 })
+    local eh, x = M.EH(st)
+    near(eh, 10000); near(x.reduction, 0.5)
+    local w = M.EHWeights(st)
+    near(w.sta, 20, "10 health x 2"); near(w.hp, 2); near(w.armor, 5000 / 5755)
+    -- 1% dodge removes 1% of hits: 1 / 0.99
+    near(w.dodge, 10000 / 0.99 - 10000); near(w.parry, w.dodge)
+    -- Agility: 2 armor and 1/20 % dodge
+    near(w.agi, (5000 * (1 + 5775 / 5755) / 0.995 - 10000) / 10)
+    -- 10 defense: +0.4% miss, dodge, parry, -0.4% crit = 1.6% less per swing
+    near(M.EH(M.ApplyEH(st, { def = 10 })), 10000 / 0.984)
+    -- 75% armor cap
+    near((select(2, M.EH(state({ hp = 1000, armor = 100000 })))).reduction, 0.75)
+    -- a mob 3 levels above: armor counts less, it misses less, crits more and crushes 15%
+    local up = M.ApplyEH(st, {}); up.charLevel, up.defense = 60, 300
+    local _, x = M.EH(up)
+    near(x.table.miss, 0.044); near(x.table.crit, 0.056); near(x.table.crush, 0.15)
+    -- exact swap, cross term included: +10 Sta and +100 armor
+    local d = M.DeltaEH(st, { sta = 5 }, { sta = 15, armor = 100 })
+    near(d, 5100 * (1 + 5855 / 5755) - 10000)
+end)
+
+test("profile + tooltip: effective health dimension", function()
+    NS.Profile.Invalidate()
+    local p = NS.Profile.Get()
+    near(p.eh, 10000, "from UnitHealthMax and UnitArmor, vs a level 60 mob"); near(p.ehWeights.sta, 20)
+    assert(p.ehWeights.dodge > 100 and p.ehWeights.def > 0, "avoidance counts")
+    eq(p.weights.sta, nil, "Stamina still has no DPS weight")
+    NS.Commands.Run("status")
+    local found = false
+    for _, l in ipairs(printed) do if l:find("Effective health 10000", 1, true) then found = true end end
+    assert(found, "status shows EH")
+    NS.Commands.Run("eh off"); eq(NS.db.showEH, false); NS.Commands.Run("eh on"); eq(NS.db.showEH, true)
 end)
 
 test("profile: other classes get nothing", function()
@@ -505,11 +565,19 @@ test("tooltip: upgrade lines added", function()
     local d = (NS.Profile.Get().dpsDelta(NS.ItemStats.Get(equippedHelm), NS.ItemStats.Get(newHelm)))
     assert(d > 80, d)   -- 8 Str (80 pts) + 1% hit under the cap
     assert(out:find("+" .. math.floor(d + 0.5), 1, true), "DPS delta from the model\n" .. out)
+    -- EH: +165 armor, -10 Stamina (-100 health): exact change from the model
+    local e = NS.Profile.Get().ehDelta(NS.ItemStats.Get(equippedHelm), NS.ItemStats.Get(newHelm))
+    assert(e < 0, "losing 100 health costs more than 165 armor gives: " .. e)
+    assert(out:find("Effective health", 1, true) and out:find(math.floor(e + 0.5) .. " EH", 1, true), out)
+    NS.Commands.Run("eh off")
+    assert(not hover(newHelm):find("Effective health", 1, true))
+    NS.Commands.Run("eh on")
 end)
 
 test("tooltip: hovering the equipped item shows its own scores", function()
     local out = hover(equippedHelm)
     assert(out:find("Equipped", 1, true) and out:find("Worth about", 1, true), out)
+    assert(out:find("Effective health", 1, true) and out:find("+%d+ EH"), out)
 end)
 
 test("tooltip: shift shows stat swings and unscored effects", function()
@@ -518,6 +586,7 @@ test("tooltip: shift shows stat swings and unscored effects", function()
     SHIFT = false
     assert(out:find("Strength", 1, true) and out:find("Hit %", 1, true), out)
     assert(out:find("1 special effect", 1, true), out)
+    assert(out:find("EH|r Stamina", 1, true) and out:find("EH|r Armor", 1, true), out)
 end)
 
 test("tooltip: rings pick the weaker equipped ring", function()
@@ -542,6 +611,8 @@ end)
 test("tooltip: empty slot is a pure upgrade, non-gear is ignored", function()
     local cloak = item(4001, "INVTYPE_CLOAK", { "Cloak", "Back", "40 Armor", "+5 Agility" })
     assert(hover(cloak):find("Upgrade", 1, true))
+    local ring = item(4003, "INVTYPE_FINGER", { "Hit Ring", "Finger", "Equip: Improves your chance to hit by 1%." })
+    assert(not hover(ring):find("Effective health", 1, true), "no defensive stat: no EH line")
     local potion = item(4002, "", { "Potion", "Use: Restores 500 health." })
     eq(hover(potion), "")
 end)

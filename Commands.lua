@@ -41,7 +41,7 @@ local function help()
     print("  /fgs weights — points per stat, live from your stats (1 AP = 5, * = pinned by you)")
     print("  /fgs weight <stat> <points> — pin one stat's weight (no longer live)")
     print("  /fgs unpin <stat> — let that stat follow the model again")
-    print("  /fgs set target||judge||execute <value> — boss level, sec between Judgements, execute share (0-1)")
+    print("  /fgs set target||judge||execute <value> — mob level (default: yours), sec between Judgements, execute share (0-1)")
     print("  /fgs build — the talent build used (12/8/31) and what each talent does in the model")
     print("  /fgs set <talent> <rank||auto> — change a rank: divinestrength, divineintellect, improvedseals,")
     print("      precision, vengeance, champion, arbiter, unsealed (auto = back to the build)")
@@ -50,6 +50,7 @@ local function help()
     print("  /fgs reset — unpin everything, default fight and talent settings")
     print("  /fgs export — print the weights as a string; /fgs import <string> to pin them")
     print("  /fgs spells — Hammer of Wrath, Holy Strike, Seal of Command numbers read from your spellbook")
+    print("  /fgs eh on||off — show or hide the Effective health line")
     print("  /fgs on||off — show or hide the tooltip lines")
 end
 
@@ -69,7 +70,8 @@ function handlers.status()
     local p = profileOrSay()
     if not p then return end
     local st, t = p.state, p.state.talents
-    say(string.format("Retribution · model %.0f DPS vs a level %d target%s", p.dps, st.target,
+    say(string.format("Retribution · model %.0f DPS vs a mob %s%s", p.dps,
+        st.target == st.level and "of your level" or string.format("%+d levels from you", st.target - st.level),
         p.overridden and " · some weights pinned" or ""))
     print(string.format("  AP %d · crit %.2f%% · hit %.1f%% · weapon skill %d · weapon %.1f DPS, %.2f speed",
         st.ap, st.crit, st.hit, st.wskill, st.wdps, st.speed))
@@ -107,6 +109,12 @@ function handlers.status()
         x.miss * 100, x.spellMiss * 100, x.stacks, x.vengeance * 100))
     print(string.format("  DPS: white %.0f · Seal of Command %.0f · Righteousness %.0f · Holy Strike %.0f · Judgement %.0f · Hammer %.0f",
         x.white, x.soc, x.sor, x.holyStrike, x.joc, x.how))
+    local e = p.ehParts
+    local m = e.table
+    print(string.format("  Effective health %.0f vs a level %d mob: %d health · %d armor (%.1f%% reduction) · defense %d",
+        p.eh, e.mobLevel, e.hp, e.armor, e.reduction * 100, st.defense or 0))
+    print(string.format("    its swings: miss %.1f%% · dodge %.1f%% · parry %.1f%% · crit %.1f%% · crushing %.1f%% · hit %.1f%% = %.2f hits of damage per swing",
+        m.miss * 100, m.dodge * 100, m.parry * 100, m.crit * 100, m.crush * 100, m.hit * 100, e.perSwing))
     if #p.estimated > 0 then
         print("  not readable, using defaults: " .. table.concat(p.estimated, ", "))
     end
@@ -121,6 +129,11 @@ function handlers.weights()
         if w and w ~= 0 or p.pinned[s.id] then
             print(string.format("  %s%-9s %s: %s", p.pinned[s.id] and "*" or " ", s.id, s.name, fmtW(w)))
         end
+    end
+    say(string.format("Effective health per stat (raw EH, at %.0f EH):", p.eh))
+    for _, s in ipairs(NS.STATS) do
+        local w = p.ehWeights[s.id]
+        if w and w ~= 0 then print(string.format("   %-9s %s: %s", s.id, s.name, fmtW(w))) end
     end
 end
 
@@ -180,6 +193,13 @@ function handlers.import(arg)
     if not weights then return say("import failed: " .. tostring(err)) end
     for id, w in pairs(weights) do NS.db.pins[id] = w end
     changed(); say("imported (those stats are now pinned; /fgs reset to go back to live weights).")
+end
+
+function handlers.eh(arg)
+    arg = (arg or ""):lower()
+    if arg == "on" then NS.db.showEH = true elseif arg == "off" then NS.db.showEH = false
+    else NS.db.showEH = not NS.db.showEH end
+    say("Effective health line " .. (NS.db.showEH and "on" or "off") .. ".")
 end
 
 function handlers.on() NS.db.enabled = true; say("on.") end

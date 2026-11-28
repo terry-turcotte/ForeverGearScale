@@ -7,6 +7,7 @@ local C = NS.Compat
 local DEFAULTS = {
     enabled = true,
     showHint = true,
+    showEH = true,  -- the effective health line in the tooltip
     ignoreEnchants = true,
     debug = false,
     pins = {},      -- stats whose DPS weight you set by hand: { hit = 0, ... }
@@ -45,10 +46,10 @@ local REFRESH_EVENTS = {
     "PLAYER_SPECIALIZATION_CHANGED", "TRAIT_CONFIG_UPDATED",
     "PLAYER_EQUIPMENT_CHANGED", "UNIT_INVENTORY_CHANGED", "UNIT_STATS", "UNIT_ATTACK_POWER",
     "UNIT_ATTACK_SPEED", "COMBAT_RATING_UPDATE", "SPELL_POWER_CHANGED", "PLAYER_LEVEL_UP",
-    "SKILL_LINES_CHANGED",
+    "SKILL_LINES_CHANGED", "UNIT_MAXHEALTH", "UNIT_RESISTANCES",
 }
 local UNIT_EVENTS = { UNIT_INVENTORY_CHANGED = true, UNIT_STATS = true, UNIT_ATTACK_POWER = true,
-    UNIT_ATTACK_SPEED = true }
+    UNIT_ATTACK_SPEED = true, UNIT_MAXHEALTH = true, UNIT_RESISTANCES = true }
 
 frame:SetScript("OnEvent", function(_, event, arg1)
     if event == "ADDON_LOADED" and arg1 == ADDON then

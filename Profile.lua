@@ -29,6 +29,7 @@ function Profile.Get()
     for id, w in pairs(db.pins) do weights[id], pinned[id] = w, true end
 
     local dps, parts = Model.Dps(st)
+    local eh, ehParts = Model.EH(st)
     local ptsPerDps = Model.PointsPerDps(st)
     current = {
         specName = RET.name,
@@ -39,7 +40,16 @@ function Profile.Get()
         estimated = estimated,
         dps = dps,
         parts = parts,
+        -- Second dimension: effective health. Weights are raw EH per point.
+        eh = eh,
+        ehParts = ehParts,
+        ehWeights = Model.EHWeights(st),
     }
+
+    -- Swap `equipped` for `candidate`: EH change (exact) and the current EH.
+    function current.ehDelta(equipped, candidate)
+        return (Model.DeltaEH(st, equipped, candidate))
+    end
 
     -- Swap `equipped` for `candidate`: points, and the DPS change. Full model
     -- for the stats it knows; the weight for pinned stats and anything else.
