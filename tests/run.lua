@@ -63,8 +63,8 @@ C_Spell = { GetSpellInfo = function(name)
     if s then return { name = name, spellID = s[1] } end
 end }
 -- Character sheet: a geared level 60 Ret.
-local SHEET = { level = 60, ap = 1200, crit = 20, hit = 5, spellhit = 0, spcrit = 9, sp = 80,
-    speed = 3.6, skill = 300, hp = 5000, armor = 5755 }
+local SHEET = { level = 60, ap = 1200, crit = 20, hit = 2, spellhit = 0, spcrit = 9, sp = 80,
+    speed = 3.6, skill = 300, hp = 5000, armor = 5500, dodge = 0, parry = 0, def = 300 }
 function UnitLevel() return SHEET.level end
 function UnitAttackPower() return SHEET.ap - 200, 200, 0 end
 function GetCritChance() return SHEET.crit end
@@ -74,6 +74,9 @@ function GetSpellCritChance() return SHEET.spcrit end
 function GetSpellBonusDamage() return SHEET.sp end
 function UnitAttackSpeed() return SHEET.speed end
 function UnitHealthMax() return SHEET.hp end
+function GetDodgeChance() return SHEET.dodge end
+function GetParryChance() return SHEET.parry end
+function UnitDefense() return SHEET.level * 5, SHEET.def - SHEET.level * 5 end
 function UnitArmor() return SHEET.armor - 500, SHEET.armor, SHEET.armor, 0, 0 end
 function UnitAttackBothHands() return SHEET.skill, 0 end
 function UnitDamage()   -- 60 weapon DPS at 3.6 speed, AP included
@@ -225,6 +228,7 @@ end)
 local M = NS.Model
 local function state(over)
     local st = M.DefaultState()
+    st.target = 63   -- the mechanics tests run against a boss (hit cap 9%)
     st.talents = { vengeance = 3, champion = 5, sacredArbiter = 1, holyStrike = 1 }
     for k, v in pairs(over or {}) do st[k] = v end
     return st
@@ -351,7 +355,8 @@ end)
 test("profile: reads the sheet and talents, live weights", function()
     local p = NS.Profile.Get()
     eq(p.specName, "Retribution")
-    eq(p.state.ap, 1200); eq(p.state.crit, 20); eq(p.state.hit, 5); eq(p.state.sp, 80); eq(p.state.target, 63)
+    eq(p.state.ap, 1200); eq(p.state.crit, 20); eq(p.state.hit, 2); eq(p.state.sp, 80)
+    eq(p.state.target, 60, "a mob of your level"); eq(p.state.mobLevel, 60)
     eq(p.state.talents.vengeance, 3); eq(p.state.talents.champion, 5); eq(p.state.talents.sacredArbiter, 1)
     eq(p.state.talents.holyStrike, 1); eq(p.state.talents.unsealedWrath, 1)
     eq(p.state.spells.sor.base, 33)
@@ -375,18 +380,30 @@ test("profile: reads the sheet and talents, live weights", function()
     SHEET.hit = 10; NS.Profile.Invalidate()
     near(NS.Profile.Get().weights.hit, 0, "capped")
     SHEET.hit = 5; NS.Profile.Invalidate()
+    near(NS.Profile.Get().weights.hit, 0, "5% is the cap vs a mob of your level")
+    SHEET.hit = 2; NS.Profile.Invalidate()
 end)
 
-test("model: effective health = health x (1 + armor / (400 + 85 x boss level))", function()
-    -- armor = 5755 = K vs a level 63 boss: 50% reduction, EH = 2 x health
-    local st = state({ hp = 5000, armor = 5755, target = 63 })
+test("model: effective health = health x (1 + armor / (400 + 85 x mob level)) / damage per swing", function()
+    -- armor = 5755 = K vs a level 63 mob: 50% reduction. No dodge or parry,
+    -- same level: 5% miss, 5% crit (x2), 90% hits = exactly 1 hit per swing
+    local st = state({ hp = 5000, armor = 5755, charLevel = 63, mobLevel = 63, defense = 315, dodge = 0, parry = 0 })
     local eh, x = M.EH(st)
     near(eh, 10000); near(x.reduction, 0.5)
     local w = M.EHWeights(st)
-    near(w.sta, 20, "10 health x 2"); near(w.hp, 2); near(w.armor, 5000 / 5755); near(w.agi, 2 * 5000 / 5755)
-    eq(w.def, nil, "avoidance is not EH")
-    -- 75% cap
-    near(M.EH(state({ hp = 1000, armor = 100000 })), 4000)
+    near(w.sta, 20, "10 health x 2"); near(w.hp, 2); near(w.armor, 5000 / 5755)
+    -- 1% dodge removes 1% of hits: 1 / 0.99
+    near(w.dodge, 10000 / 0.99 - 10000); near(w.parry, w.dodge)
+    -- Agility: 2 armor and 1/20 % dodge
+    near(w.agi, (5000 * (1 + 5775 / 5755) / 0.995 - 10000) / 10)
+    -- 10 defense: +0.4% miss, dodge, parry, -0.4% crit = 1.6% less per swing
+    near(M.EH(M.ApplyEH(st, { def = 10 })), 10000 / 0.984)
+    -- 75% armor cap
+    near((select(2, M.EH(state({ hp = 1000, armor = 100000 })))).reduction, 0.75)
+    -- a mob 3 levels above: armor counts less, it misses less, crits more and crushes 15%
+    local up = M.ApplyEH(st, {}); up.charLevel, up.defense = 60, 300
+    local _, x = M.EH(up)
+    near(x.table.miss, 0.044); near(x.table.crit, 0.056); near(x.table.crush, 0.15)
     -- exact swap, cross term included: +10 Sta and +100 armor
     local d = M.DeltaEH(st, { sta = 5 }, { sta = 15, armor = 100 })
     near(d, 5100 * (1 + 5855 / 5755) - 10000)
@@ -395,7 +412,8 @@ end)
 test("profile + tooltip: effective health dimension", function()
     NS.Profile.Invalidate()
     local p = NS.Profile.Get()
-    near(p.eh, 10000, "from UnitHealthMax and UnitArmor"); near(p.ehWeights.sta, 20)
+    near(p.eh, 10000, "from UnitHealthMax and UnitArmor, vs a level 60 mob"); near(p.ehWeights.sta, 20)
+    assert(p.ehWeights.dodge > 100 and p.ehWeights.def > 0, "avoidance counts")
     eq(p.weights.sta, nil, "Stamina still has no DPS weight")
     NS.Commands.Run("status")
     local found = false

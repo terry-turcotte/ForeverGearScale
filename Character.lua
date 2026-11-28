@@ -102,6 +102,12 @@ function Character.Read(fight, overrides)
     set("hp", call(UnitHealthMax, "player"))
     local _, armor = call(UnitArmor, "player")
     set("armor", armor)
+    set("dodge", call(GetDodgeChance))
+    set("parry", call(GetParryChance))
+    local charLevel = num(call(UnitLevel, "player")) or 60
+    st.defense = charLevel * 5   -- if unreadable: no defense from gear
+    local defBase, defMod = call(UnitDefense, "player")
+    set("defense", defBase and (num(defBase) or 0) + (num(defMod) or 0))
 
     local wdps, wspeed = mainHand()
     if not wdps then
@@ -126,6 +132,10 @@ function Character.Read(fight, overrides)
         execute = fight.execute or NS.Model.DEFAULT_FIGHT.execute,
         uwStacks = fight.uwstacks or NS.Model.DEFAULT_FIGHT.uwStacks,
     }
-    st.target = fight.target or (st.level + 3)
+    -- The mob: your own level unless you set one. Effective health uses its
+    -- real level; the DPS model (always a level 60) keeps the level gap.
+    st.charLevel = charLevel
+    st.mobLevel = fight.target or charLevel
+    st.target = math.max(1, st.level + (st.mobLevel - charLevel))
     return st, est
 end

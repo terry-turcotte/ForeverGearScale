@@ -3,7 +3,7 @@
 # Forever Gear Scale
 
 A **WoW Forever** addon that answers "is this piece better for me?" right in the item tooltip.
-It is built for **Retribution Paladins only**. It reads your **character sheet**, assumes a **12/8/31 Seal of Command build at level 60** (Forever's talent API can't be read reliably, so it goes by build), runs a small Ret damage model on that, and tells you how much **DPS** the item you hover would gain or lose against what you wear. Next to DPS it shows a second dimension, **Effective health** (EH): how much raw boss melee damage it takes to kill you, so Stamina, armor, Agility's armor and flat health are each worth their EH. Mana and other sustain stats are not scored.
+It is built for **Retribution Paladins only**. It reads your **character sheet**, assumes a **12/8/31 Seal of Command build at level 60** (Forever's talent API can't be read reliably, so it goes by build), runs a small Ret damage model on that, and tells you how much **DPS** the item you hover would gain or lose against what you wear. Next to DPS it shows a second dimension, **Effective health** (EH): how much raw melee damage a mob of your level has to swing at you, on average, to kill you. Stamina, armor, Agility, defense, dodge, parry and flat health are each worth their EH. Everything is computed against a **mob of your own level** (this is a levelling tool, not a raid one). Mana and other sustain stats are not scored.
 
 The DPS weights are **live**: they are worked out from your current stats, so they change as you gear. Hit is worth nothing once you are at the cap, crit is worth less once Vengeance never drops, and Intellect is worth more with Champion of the Light. Swaps are scored on the full model, not with linear weights, so a piece that takes you over the hit cap only gets credit for the hit that still counts.
 
@@ -33,7 +33,7 @@ Gear Scale · Retribution                Upgrade
 | `/fgs weights` | DPS points per 1 point of each stat (1 AP = 5), live from your stats; `*` marks the ones you pinned. Then the EH each defensive stat adds |
 | `/fgs weight <stat> <points>` | Pins one stat's weight by hand (e.g. `/fgs weight crit 120`). It stops following the model |
 | `/fgs unpin <stat>` | That stat follows the model again |
-| `/fgs set target 63` | Target level (default: your level + 3, a raid boss) |
+| `/fgs set target 33` | Mob level (default: your own level). EH uses that level; the DPS model keeps the level gap (a level 30 vs 33 is played as a 60 vs 63) |
 | `/fgs set judge 9` | Seconds between Judgements of Command (default 9) |
 | `/fgs set execute 0.2` | Share of the fight spent under 20% health, where Hammer of Wrath is used (default 0.2) |
 | `/fgs build` | The talent build used (12/8/31), each talent's rank and what it does in the model |
@@ -102,7 +102,7 @@ sequenceDiagram
 | `ForeverGearScale.toc`, `ForeverGearScale_Camelot.toc` | Manifest, `## Interface: 16001`. Same file twice, so the client finds it with either suffix rule | — |
 | `Compat.lua` | Wraps the Blizzard calls, with fallbacks to older globals: `C_Item.GetItemInfoInstant`, `C_TooltipInfo.GetHyperlink` (or a hidden scan tooltip), `TooltipUtil.GetDisplayedItem`, `issecretvalue` | yes, only here |
 | `Data/Stats.lua` | Stat ids and names, the same as the web page | no |
-| `Data/Build.lua` | **The talent build** (12/8/31): ranks, what each one does, max ranks. The model always plays a level 60 vs a level 63 boss | no |
+| `Data/Build.lua` | **The talent build** (12/8/31): ranks, what each one does, max ranks. The DPS model always plays a level 60, against a mob of its level | no |
 | `Data/Presets.lua` | **Fallback Ret DPS weights** (`NS.RET`), the web page's numbers, used only for stats the model doesn't cover | no |
 | `Parser.lua` | Tooltip text to stats, English and French. Skips set bonuses, flavor text, *Use:* and *Chance on hit:* (counted as "not scored") | no |
 | `ItemStats.lua` | Link to stats, with a cache. Removes enchants and gems so the equipped piece isn't favoured by its enchant | through Compat |
@@ -132,31 +132,39 @@ Same anchor as the web page: **1 Attack Power = 5 pts**.
 
 Each DPS weight is 5 × (DPS gained by 1 point of the stat) ÷ (DPS gained by 1 AP), measured at your current stats. The model covers:
 
-- **Melee attack table** against the target level (default your level + 3): miss (9% cap vs a boss), dodge, glancing blows, crit suppression, weapon skill.
+- **Melee attack table** against the mob level (default your level): miss (5% cap vs your level, 9% vs +3), dodge, glancing blows, crit suppression, weapon skill.
 - **White swings** with your weapon DPS and speed, plus Attack Power.
 - **Seal of Command**: 7 procs per minute, 70% weapon damage + 20% of spell damage. Slower weapons hit harder per proc, so weapon speed counts on weapon swaps.
 - **Unsealed Wrath** (Ret capstone), played as a seal twist: you bank `uwstacks` Seal of Command stacks (one per landed hit), switch to Seal of Righteousness for one landed swing, then back. That swing releases every banked copy, each with Seal of Command's normal proc chance, and adds Righteousness's Holy damage (no crit). So you get more Seal of Command procs per minute, which makes weapon DPS, Attack Power and hit a bit more valuable. Not modelled: the two extra global cooldowns and the mana of each twist.
 - **Holy Strike** on cooldown (10 sec): a melee strike (melee hit and crit) for 50% weapon damage + 42.9% of spell damage as Holy, +20% with **Sacred Arbiter**.
-- **Judgement of Command** every 9 sec (spell hit, melee crit): the normal damage, not the "if stunned" one, since bosses are never stunned.
+- **Judgement of Command** every 9 sec (spell hit, melee crit): the normal damage, not the "if stunned" one, since you rarely fight stunned targets.
 - **Hammer of Wrath** on cooldown (6 sec) in the execute phase (melee hit and crit), counted as instant (Champion of the Light 5/5). Only from **level 44**, when Forever teaches it, and only if it is in your spellbook.
 - **Spell numbers are read from your own spell tooltips**: Hammer of Wrath's damage and cooldown, Holy Strike's weapon %, bonus damage and cooldown, the Judgement of Command damage from Seal of Command, and Seal of Righteousness's per-hit damage (English and French clients). This follows your rank and any Forever change. If none of the spells can be found (another client language, or no spell API), the built-in numbers below are used.
 - **Vengeance**: +1% damage per rank per stack, 5 stacks, 30 sec. Every non-periodic hit above can crit and refresh it. The average stack count is solved exactly from your crit chance and hit rate, so crit is worth a lot at low crit and little once the buff never drops.
 - **Champion of the Light**: 12% of Intellect per rank as spell damage, so Intellect picks up spell damage's value.
 - Strength = 2 AP, 20 Agility = 1% crit, 54 Intellect = 1% spell crit.
 - **The build** (`/fgs build`): **Divine Strength** (+2% Strength per rank) and **Divine Intellect** (+2% Intellect per rank) make the Strength and Intellect on an item worth 10% more at 5/5. **Improved Seals** (+3% per rank) raises Seal of Command, Seal of Righteousness and Judgement damage. **Precision** (+1% hit per rank) is already in your sheet's hit, so it only moves you closer to the cap. **Holy Conduit** (mana) and **Sacred Duty** (defensive cooldowns) change no DPS. Your sheet already includes the % talents on what you wear; the model applies them to what an item adds.
-- Always computed as a **level 60** against a level 63 boss, whatever your character's level.
+- Always computed as a **level 60** against a mob of the same level (or the gap you set with `/fgs set target`), whatever your character's level. A same-level fight has the same attack table at any level, so the weights still fit a levelling character.
 
 Built-in spell values (`Model.CONST`, used only when the tooltips can't be read) are vanilla level-60 or pre-launch guide numbers. If a client's tooltip numbers already include your spell damage, spell damage would be counted twice: compare `/fgs spells` with a tooltip seen without gear. Talent values come from the guides (they disagree on some rank counts): change them with `/fgs set` if your tooltips differ. Forever reworked talents and some spells, so check `/fgs status` against your logs and adjust there. Not modelled: mana (running out of it), on-use and proc effects, set bonuses, % stat buffs such as Blessing of Kings.
 
 ### Effective health
 
-The second dimension. **EH = health / (1 − armor reduction)**, against a melee of the target level (default 63, a raid boss), with the vanilla armor formula:
+The second dimension: the raw damage a mob has to swing at you, on average, to kill you from full health. Computed at your **real level**, against a **mob of your level** (or the level set with `/fgs set target`).
 
-- reduction = armor / (armor + 400 + 85 × boss level), capped at 75%. So EH = health × (1 + armor / 5755) vs a level 63.
-- **Stamina** = 10 health, **Agility** = 2 armor, flat **health** and **armor** as they are. Health and armor are read from your sheet (`UnitHealthMax`, `UnitArmor`, buffs included).
-- EH weights are **raw EH per point**, not on the DPS scale, and live: Stamina is worth more the more armor you have, armor is worth more the more health you have. At 5000 health and 5755 armor (50% reduction): 1 Stamina = 20 EH, 1 armor = 0.87 EH, 1 Agility = 1.74 EH.
-- A swap is computed exactly (health × armor cross term included), not with the linear weights.
-- Not in EH: **avoidance** (dodge, parry, block, defense skill) makes you get hit less often but does not change how much it takes to kill you; **resistances** (magic EH) and talents that scale Stamina or armor. The 12/8/31 build has none of the vanilla ones (Toughness, Sacred Duty's Stamina); if Forever's Sacred Duty gives Stamina, your sheet has it on what you wear, only an item's Stamina would be a few % low.
+**EH = health / (1 − armor reduction) / average damage per swing**
+
+- **Armor** (vanilla formula): reduction = armor / (armor + 400 + 85 × mob level), capped at 75%. Armor is worth a lot more at low level: 1800 armor is 38% vs a level 30 mob.
+- **Average damage per swing**, from the mob's attack table (one roll), in normal hits: crit × 2 + crushing × 1.5 + normal hits × 1. Miss, dodge and parry are 0.
+  - Mob miss 5% and crit 5%, each moved 0.04% per point of your defense over or under its skill (mob level × 5).
+  - Your dodge and parry come from the sheet (`GetDodgeChance`, `GetParryChance`), minus 0.04% per point of skill the mob has over your level.
+  - Crushing blows only from mobs 3+ levels above you: 15% at +3. They come from the level gap, not your defense.
+  - So **1% dodge removes 1% of the swings from the normal hits**: about +1.1% EH at your level.
+- What each stat adds: **Stamina** 10 health · **Agility** 2 armor and 1/20 % dodge · **defense** +0.04% mob miss, dodge and parry, −0.04% mob crit · **dodge %**, **parry %**, **armor**, flat **health** as they are. Health, armor and defense are read from your sheet (`UnitHealthMax`, `UnitArmor`, `UnitDefense`, buffs included).
+- EH weights are **raw EH per point**, not on the DPS scale, and live. Example, level 30 with 1500 health, 1800 armor, 4% dodge, 5% parry vs a level 30 mob: EH 2654; 1 Stamina = 17.7, 1 armor = 0.56, 1 Agility = 2.6, 1 defense = 4.8, 1% dodge or parry = 29.
+- A swap is computed exactly (health × armor × hit table), not with the linear weights.
+- It is an **average**: avoidance makes a long fight last longer, it does not stop three hits in a row. Parry assumes the mob is in front of you, which it is when you level.
+- Not in EH: **block** (a blocked hit only loses the block value, which depends on the hit size), **resistances** (magic damage), and talents that scale Stamina or armor. The 12/8/31 build has none of the vanilla ones (Toughness, Sacred Duty's Stamina); if Forever's Sacred Duty gives Stamina, your sheet has it on what you wear, only an item's Stamina would be a few % low.
 
 ### Forever API notes (checked November 2026)
 
