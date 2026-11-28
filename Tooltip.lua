@@ -146,8 +146,6 @@ local function render(tt, profile, res, gain, label, missCount, isEquipped, eh)
         if missCount > 0 then
             tt:AddLine("    " .. GREY .. missCount .. " special effect(s) not scored|r")
         end
-    elseif NS.db.showHint then
-        tt:AddLine("  " .. GREY .. "Shift: biggest stat swings|r")
     end
 end
 

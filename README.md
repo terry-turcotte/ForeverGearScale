@@ -15,7 +15,6 @@ Lionheart Helm
 Gear Scale · Retribution
   DPS                                      +1.8%
   Effective health 548 > 488    -60 EH (-0.6%)
-  Shift: biggest stat swings
 ```
 
 ## Install

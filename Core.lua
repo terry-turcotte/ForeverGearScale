@@ -6,7 +6,6 @@ local C = NS.Compat
 
 local DEFAULTS = {
     enabled = true,
-    showHint = true,
     showEH = true,  -- the effective health line in the tooltip
     ignoreEnchants = true,
     debug = false,
