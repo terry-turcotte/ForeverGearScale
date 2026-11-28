@@ -12,7 +12,7 @@ It is the in-game version of the *Gear Scale* web page (Ret Paladin), with the s
 ```
 Lionheart Helm
 ...
-Gear Scale · Retribution                Upgrade
+Gear Scale · Retribution
   DPS                                      +1.8%
   Effective health 548 > 488    -60 EH (-0.6%)
   Shift: biggest stat swings
@@ -119,7 +119,7 @@ Logic files (`Parser`, `Model`, `Scoring`, `Data/*`) never touch the game API, s
 
 - **DPS score** of an item = Σ (stat value × weight), with the live weights.
 - **Delta** comes from the model: DPS with the new piece (your sheet − the equipped piece + the candidate) minus DPS now. The tooltip shows it as points (1 AP = 5 pts) and as real DPS with the % of your current DPS. Pinned stats use their weight instead.
-- **Verdict**: *Upgrade* or *Downgrade* when the delta is more than 1% of the score (and at least 3 points), otherwise *Sidegrade* (the tooltip shows no verdict in that case). The tooltip shows only the DPS change in % of your current DPS.
+- **Verdict**: *Upgrade* or *Downgrade* when the delta is more than 1% of the score (and at least 3 points), otherwise *Sidegrade*. The tooltip does not show the verdict: it shows only the DPS change in % of your current DPS, in green or red.
 - **Effective health** line: the item's EH score (Σ stat × EH weight) on both sides, and the exact EH change of the swap with the % of your current EH. It does not change the verdict, which stays DPS. It is hidden when neither item has a defensive stat.
 - Rings and trinkets are compared with both equipped pieces, and the slot with the best delta is shown ("vs Ring 2"). Hovering what you wear shows what it is worth over an empty slot.
 

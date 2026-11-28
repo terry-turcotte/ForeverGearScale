@@ -17,11 +17,6 @@ local COLOR = {
     even = { 0.61, 0.56, 0.50 },
 }
 -- The game font has no arrows or symbols (they show as boxes): ASCII only.
-local VERDICT = {
-    upgrade   = "|cff78d48aUpgrade|r",
-    downgrade = "|cffff6f6fDowngrade|r",
-    sidegrade = "",
-}
 
 -- equipLoc -> inventory slots it can go in
 local SLOTS = {
@@ -121,7 +116,7 @@ local function render(tt, profile, res, gain, label, missCount, isEquipped, eh)
         return
     end
 
-    tt:AddDoubleLine(header, VERDICT[res.verdict])
+    tt:AddLine(header)
     local c = COLOR[res.status]
     tt:AddDoubleLine("  " .. DPS_COLOR .. "DPS|r" .. (label and (GREY .. "  vs " .. label .. "|r") or ""),
         fmtDps(gain, profile.dps), 1, 1, 1, c[1], c[2], c[3])
