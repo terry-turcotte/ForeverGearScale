@@ -50,6 +50,7 @@ local function help()
     print("  /fgs reset — unpin everything, default fight and talent settings")
     print("  /fgs export — print the weights as a string; /fgs import <string> to pin them")
     print("  /fgs spells — Hammer of Wrath, Holy Strike, Seal of Command numbers read from your spellbook")
+    print("  /fgs eh on||off — show or hide the Effective health line")
     print("  /fgs on||off — show or hide the tooltip lines")
 end
 
@@ -107,6 +108,9 @@ function handlers.status()
         x.miss * 100, x.spellMiss * 100, x.stacks, x.vengeance * 100))
     print(string.format("  DPS: white %.0f · Seal of Command %.0f · Righteousness %.0f · Holy Strike %.0f · Judgement %.0f · Hammer %.0f",
         x.white, x.soc, x.sor, x.holyStrike, x.joc, x.how))
+    local e = p.ehParts
+    print(string.format("  Effective health %.0f vs a level %d melee: %d health · %d armor (%.1f%% reduction)",
+        p.eh, st.target, e.hp, e.armor, e.reduction * 100))
     if #p.estimated > 0 then
         print("  not readable, using defaults: " .. table.concat(p.estimated, ", "))
     end
@@ -121,6 +125,11 @@ function handlers.weights()
         if w and w ~= 0 or p.pinned[s.id] then
             print(string.format("  %s%-9s %s: %s", p.pinned[s.id] and "*" or " ", s.id, s.name, fmtW(w)))
         end
+    end
+    say(string.format("Effective health per stat (raw EH, at %.0f EH):", p.eh))
+    for _, s in ipairs(NS.STATS) do
+        local w = p.ehWeights[s.id]
+        if w and w ~= 0 then print(string.format("   %-9s %s: %s", s.id, s.name, fmtW(w))) end
     end
 end
 
@@ -180,6 +189,13 @@ function handlers.import(arg)
     if not weights then return say("import failed: " .. tostring(err)) end
     for id, w in pairs(weights) do NS.db.pins[id] = w end
     changed(); say("imported (those stats are now pinned; /fgs reset to go back to live weights).")
+end
+
+function handlers.eh(arg)
+    arg = (arg or ""):lower()
+    if arg == "on" then NS.db.showEH = true elseif arg == "off" then NS.db.showEH = false
+    else NS.db.showEH = not NS.db.showEH end
+    say("Effective health line " .. (NS.db.showEH and "on" or "off") .. ".")
 end
 
 function handlers.on() NS.db.enabled = true; say("on.") end

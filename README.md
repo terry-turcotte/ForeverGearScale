@@ -3,7 +3,7 @@
 # Forever Gear Scale
 
 A **WoW Forever** addon that answers "is this piece better for me?" right in the item tooltip.
-It is built for **Retribution Paladins only**. It reads your **character sheet**, assumes a **12/8/31 Seal of Command build at level 60** (Forever's talent API can't be read reliably, so it goes by build), runs a small Ret damage model on that, and tells you how much **DPS** the item you hover would gain or lose against what you wear. It is a DPS calculator only: Stamina, armor, mana and other defensive or sustain stats are not scored.
+It is built for **Retribution Paladins only**. It reads your **character sheet**, assumes a **12/8/31 Seal of Command build at level 60** (Forever's talent API can't be read reliably, so it goes by build), runs a small Ret damage model on that, and tells you how much **DPS** the item you hover would gain or lose against what you wear. Next to DPS it shows a second dimension, **Effective health** (EH): how much raw boss melee damage it takes to kill you, so Stamina, armor, Agility's armor and flat health are each worth their EH. Mana and other sustain stats are not scored.
 
 The DPS weights are **live**: they are worked out from your current stats, so they change as you gear. Hit is worth nothing once you are at the cap, crit is worth less once Vengeance never drops, and Intellect is worth more with Champion of the Light. Swaps are scored on the full model, not with linear weights, so a piece that takes you over the hit cap only gets credit for the hit that still counts.
 
@@ -15,6 +15,7 @@ Lionheart Helm
 Gear Scale · Retribution                Upgrade
   DPS score  100 > 320                     +220
   Model                       +5.1 DPS (+1.8%)
+  Effective health 548 > 488    -60 EH (-0.6%)
   Shift: biggest stat swings
 ```
 
@@ -28,8 +29,8 @@ Gear Scale · Retribution                Upgrade
 
 | Command | What it does |
 |---|---|
-| `/fgs status` | What was read from your character (AP, crit, hit, weapon, spell damage), the build used, the model's DPS split, average Vengeance stacks, and anything it had to guess |
-| `/fgs weights` | DPS points per 1 point of each stat (1 AP = 5), live from your stats; `*` marks the ones you pinned |
+| `/fgs status` | What was read from your character (AP, crit, hit, weapon, spell damage, health, armor), the build used, the model's DPS split, average Vengeance stacks, and anything it had to guess |
+| `/fgs weights` | DPS points per 1 point of each stat (1 AP = 5), live from your stats; `*` marks the ones you pinned. Then the EH each defensive stat adds |
 | `/fgs weight <stat> <points>` | Pins one stat's weight by hand (e.g. `/fgs weight crit 120`). It stops following the model |
 | `/fgs unpin <stat>` | That stat follows the model again |
 | `/fgs set target 63` | Target level (default: your level + 3, a raid boss) |
@@ -42,6 +43,7 @@ Gear Scale · Retribution                Upgrade
 | `/fgs spells` | The Hammer of Wrath, Holy Strike, Seal of Command and Seal of Righteousness numbers read from your spellbook (damage, weapon %, cooldown), with the tooltip text: paste it in a bug report if a number looks wrong |
 | `/fgs reset` | Unpins everything; fight settings and talents back to the build |
 | `/fgs export` / `/fgs import <string>` | Copy weights as text: `str=10;agi=8.4;crit=166;…`. Imported stats are pinned. Old 3-axis strings (`str=10/0.3/0;…\|prio=…`) still import; only the DPS number is kept |
+| `/fgs eh on` / `/fgs eh off` | Shows or hides the Effective health line (default: on) |
 | `/fgs on` / `/fgs off` | Shows or hides the tooltip lines |
 
 Hold **Shift** while hovering to see the 4 stats that move the score most, and how many special effects (on-use, procs) were not scored.
@@ -119,6 +121,7 @@ Logic files (`Parser`, `Model`, `Scoring`, `Data/*`) never touch the game API, s
 - **DPS score** of an item = Σ (stat value × weight), with the live weights.
 - **Delta** comes from the model: DPS with the new piece (your sheet − the equipped piece + the candidate) minus DPS now. The tooltip shows it as points (1 AP = 5 pts) and as real DPS with the % of your current DPS. Pinned stats use their weight instead.
 - **Verdict**: *Upgrade* or *Downgrade* when the delta is more than 1% of the score (and at least 3 points), otherwise *Sidegrade*.
+- **Effective health** line: the item's EH score (Σ stat × EH weight) on both sides, and the exact EH change of the swap with the % of your current EH. It does not change the verdict, which stays DPS. It is hidden when neither item has a defensive stat.
 - Rings and trinkets are compared with both equipped pieces, and the slot with the best delta is shown ("vs Ring 2"). Hovering what you wear shows what it is worth over an empty slot.
 
 ### Scale (weights)
@@ -144,6 +147,16 @@ Each DPS weight is 5 × (DPS gained by 1 point of the stat) ÷ (DPS gained by 1 
 - Always computed as a **level 60** against a level 63 boss, whatever your character's level.
 
 Built-in spell values (`Model.CONST`, used only when the tooltips can't be read) are vanilla level-60 or pre-launch guide numbers. If a client's tooltip numbers already include your spell damage, spell damage would be counted twice: compare `/fgs spells` with a tooltip seen without gear. Talent values come from the guides (they disagree on some rank counts): change them with `/fgs set` if your tooltips differ. Forever reworked talents and some spells, so check `/fgs status` against your logs and adjust there. Not modelled: mana (running out of it), on-use and proc effects, set bonuses, % stat buffs such as Blessing of Kings.
+
+### Effective health
+
+The second dimension. **EH = health / (1 − armor reduction)**, against a melee of the target level (default 63, a raid boss), with the vanilla armor formula:
+
+- reduction = armor / (armor + 400 + 85 × boss level), capped at 75%. So EH = health × (1 + armor / 5755) vs a level 63.
+- **Stamina** = 10 health, **Agility** = 2 armor, flat **health** and **armor** as they are. Health and armor are read from your sheet (`UnitHealthMax`, `UnitArmor`, buffs included).
+- EH weights are **raw EH per point**, not on the DPS scale, and live: Stamina is worth more the more armor you have, armor is worth more the more health you have. At 5000 health and 5755 armor (50% reduction): 1 Stamina = 20 EH, 1 armor = 0.87 EH, 1 Agility = 1.74 EH.
+- A swap is computed exactly (health × armor cross term included), not with the linear weights.
+- Not in EH: **avoidance** (dodge, parry, block, defense skill) makes you get hit less often but does not change how much it takes to kill you; **resistances** (magic EH) and talents that scale Stamina or armor. The 12/8/31 build has none of the vanilla ones (Toughness, Sacred Duty's Stamina); if Forever's Sacred Duty gives Stamina, your sheet has it on what you wear, only an item's Stamina would be a few % low.
 
 ### Forever API notes (checked November 2026)
 

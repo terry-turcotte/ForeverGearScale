@@ -84,6 +84,7 @@ end
 local function addSpacer(tt) tt:AddLine(" ") end
 
 local DPS_COLOR = "|cfff0a04b"
+local EH_COLOR = "|cff7fb2e5"
 
 -- "+4.3 DPS (+1.7%)"
 local function fmtDps(gain, dps)
@@ -92,13 +93,31 @@ local function fmtDps(gain, dps)
     return (r > 0 and "+" or "") .. string.format("%.1f", r) .. " DPS" .. pct
 end
 
-local function render(tt, profile, res, gain, label, missCount, isEquipped)
+-- "+140 EH (+1.8%)"
+local function fmtEH(d, eh)
+    local pct = (eh and eh > 0) and string.format(" (%s%.1f%%)", d >= 0 and "+" or "", d / eh * 100) or ""
+    return fmt(d, true) .. " EH" .. pct
+end
+
+-- Effective health of a swap: item scores (raw EH per stat), exact change.
+local function ehResult(profile, equipped, candidate, isEquipped)
+    if not NS.db.showEH or not profile.ehWeights then return nil end
+    local d = isEquipped and -profile.ehDelta(candidate, {}) or profile.ehDelta(equipped, candidate)
+    local res = NS.Scoring.Compare(equipped, candidate, profile.ehWeights, d)
+    if res.A == 0 and res.B == 0 and res.D == 0 then return nil end   -- nothing defensive on either side
+    return res
+end
+
+local function render(tt, profile, res, gain, label, missCount, isEquipped, eh)
     addSpacer(tt)
     local header = GOLD .. "Gear Scale|r " .. GREY .. "· " .. (profile.specName or "?") .. "|r"
     if isEquipped then
         tt:AddDoubleLine(header, GREY .. "Equipped|r")
         tt:AddDoubleLine("  " .. DPS_COLOR .. "DPS score|r", fmt(res.B), 1, 1, 1, 1, 1, 1)
         tt:AddDoubleLine("  " .. GREY .. "Worth about|r", fmtDps(gain, profile.dps), 1, 1, 1, 1, 1, 1)
+        if eh then
+            tt:AddDoubleLine("  " .. EH_COLOR .. "Effective health|r", fmtEH(eh.D, profile.eh), 1, 1, 1, 1, 1, 1)
+        end
         return
     end
 
@@ -109,6 +128,11 @@ local function render(tt, profile, res, gain, label, missCount, isEquipped)
         fmt(res.D, true), 1, 1, 1, c[1], c[2], c[3])
     tt:AddDoubleLine("  " .. GREY .. "Model" .. (label and ("  vs " .. label) or "") .. "|r",
         fmtDps(gain, profile.dps), 1, 1, 1, c[1], c[2], c[3])
+    if eh then
+        local ec = COLOR[eh.status]
+        tt:AddDoubleLine("  " .. EH_COLOR .. "Effective health|r " .. GREY .. fmt(eh.A) .. " > " .. fmt(eh.B) .. "|r",
+            fmtEH(eh.D, profile.eh), 1, 1, 1, ec[1], ec[2], ec[3])
+    end
 
     if IsShiftKeyDown() then
         for n = 1, math.min(4, #res.swings) do
@@ -117,6 +141,15 @@ local function render(tt, profile, res, gain, label, missCount, isEquipped)
             local name = (NS.STAT_BY_ID[s.id] and NS.STAT_BY_ID[s.id].name) or s.id
             tt:AddDoubleLine("    " .. name .. " " .. GREY .. fmtStat(s.dv) .. "|r", fmt(s.c, true),
                 0.8, 0.8, 0.8, sc[1], sc[2], sc[3])
+        end
+        if eh then
+            for n = 1, math.min(3, #eh.swings) do
+                local s = eh.swings[n]
+                local sc = COLOR[s.c > 0 and "gain" or "loss"]
+                local name = (NS.STAT_BY_ID[s.id] and NS.STAT_BY_ID[s.id].name) or s.id
+                tt:AddDoubleLine("    " .. EH_COLOR .. "EH|r " .. name .. " " .. GREY .. fmtStat(s.dv) .. "|r",
+                    fmt(s.c, true) .. " EH", 0.8, 0.8, 0.8, sc[1], sc[2], sc[3])
+            end
         end
         if missCount > 0 then
             tt:AddLine("    " .. GREY .. missCount .. " special effect(s) not scored|r")
@@ -150,7 +183,7 @@ local function onItemTooltip(tt)
                 -- what it adds over not wearing it
                 local pts, gain = profile.dpsDelta(candidate, {})
                 local res = NS.Scoring.Compare({}, candidate, profile.weights, -pts)
-                render(tt, profile, res, -gain, nil, 0, true)
+                render(tt, profile, res, -gain, nil, 0, true, ehResult(profile, {}, candidate, true))
                 tt:Show()
                 return
             end
@@ -158,17 +191,17 @@ local function onItemTooltip(tt)
     end
 
     -- Otherwise compare against each slot it could replace; keep the best.
-    local best, bestGain, bestLabel
+    local best, bestGain, bestLabel, bestEq
     for _, o in ipairs(opts) do
         local eq = ItemStats.Sum(o.links)
         if eq then
             local pts, gain = profile.dpsDelta(eq, candidate)
             local res = NS.Scoring.Compare(eq, candidate, profile.weights, pts)
-            if not best or res.D > best.D then best, bestGain, bestLabel = res, gain, o.label end
+            if not best or res.D > best.D then best, bestGain, bestLabel, bestEq = res, gain, o.label, eq end
         end
     end
     if not best then return end
-    render(tt, profile, best, bestGain, bestLabel, #candMiss, false)
+    render(tt, profile, best, bestGain, bestLabel, #candMiss, false, ehResult(profile, bestEq, candidate, false))
     tt:Show()   -- resize to fit the new lines
 end
 

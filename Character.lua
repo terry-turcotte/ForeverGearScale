@@ -98,6 +98,11 @@ function Character.Read(fight, overrides)
     local skill, mod = call(UnitAttackBothHands, "player")
     set("wskill", skill and st.level * 5 + math.max(0, num(mod) or 0))
 
+    -- Effective health: max health and armor after buffs (UnitArmor's 2nd value).
+    set("hp", call(UnitHealthMax, "player"))
+    local _, armor = call(UnitArmor, "player")
+    set("armor", armor)
+
     local wdps, wspeed = mainHand()
     if not wdps then
         -- No readable weapon: back out weapon DPS from the damage on the sheet.

@@ -64,7 +64,7 @@ C_Spell = { GetSpellInfo = function(name)
 end }
 -- Character sheet: a geared level 60 Ret.
 local SHEET = { level = 60, ap = 1200, crit = 20, hit = 5, spellhit = 0, spcrit = 9, sp = 80,
-    speed = 3.6, skill = 300 }
+    speed = 3.6, skill = 300, hp = 5000, armor = 5755 }
 function UnitLevel() return SHEET.level end
 function UnitAttackPower() return SHEET.ap - 200, 200, 0 end
 function GetCritChance() return SHEET.crit end
@@ -73,6 +73,8 @@ function GetSpellHitModifier() return SHEET.spellhit end
 function GetSpellCritChance() return SHEET.spcrit end
 function GetSpellBonusDamage() return SHEET.sp end
 function UnitAttackSpeed() return SHEET.speed end
+function UnitHealthMax() return SHEET.hp end
+function UnitArmor() return SHEET.armor - 500, SHEET.armor, SHEET.armor, 0, 0 end
 function UnitAttackBothHands() return SHEET.skill, 0 end
 function UnitDamage()   -- 60 weapon DPS at 3.6 speed, AP included
     local avg = (60 + SHEET.ap / 14) * SHEET.speed
@@ -375,6 +377,33 @@ test("profile: reads the sheet and talents, live weights", function()
     SHEET.hit = 5; NS.Profile.Invalidate()
 end)
 
+test("model: effective health = health x (1 + armor / (400 + 85 x boss level))", function()
+    -- armor = 5755 = K vs a level 63 boss: 50% reduction, EH = 2 x health
+    local st = state({ hp = 5000, armor = 5755, target = 63 })
+    local eh, x = M.EH(st)
+    near(eh, 10000); near(x.reduction, 0.5)
+    local w = M.EHWeights(st)
+    near(w.sta, 20, "10 health x 2"); near(w.hp, 2); near(w.armor, 5000 / 5755); near(w.agi, 2 * 5000 / 5755)
+    eq(w.def, nil, "avoidance is not EH")
+    -- 75% cap
+    near(M.EH(state({ hp = 1000, armor = 100000 })), 4000)
+    -- exact swap, cross term included: +10 Sta and +100 armor
+    local d = M.DeltaEH(st, { sta = 5 }, { sta = 15, armor = 100 })
+    near(d, 5100 * (1 + 5855 / 5755) - 10000)
+end)
+
+test("profile + tooltip: effective health dimension", function()
+    NS.Profile.Invalidate()
+    local p = NS.Profile.Get()
+    near(p.eh, 10000, "from UnitHealthMax and UnitArmor"); near(p.ehWeights.sta, 20)
+    eq(p.weights.sta, nil, "Stamina still has no DPS weight")
+    NS.Commands.Run("status")
+    local found = false
+    for _, l in ipairs(printed) do if l:find("Effective health 10000", 1, true) then found = true end end
+    assert(found, "status shows EH")
+    NS.Commands.Run("eh off"); eq(NS.db.showEH, false); NS.Commands.Run("eh on"); eq(NS.db.showEH, true)
+end)
+
 test("profile: other classes get nothing", function()
     PLAYER.class = "WARRIOR"; NS.Profile.Invalidate()
     eq(NS.Profile.Get(), nil)
@@ -505,11 +534,19 @@ test("tooltip: upgrade lines added", function()
     local d = (NS.Profile.Get().dpsDelta(NS.ItemStats.Get(equippedHelm), NS.ItemStats.Get(newHelm)))
     assert(d > 80, d)   -- 8 Str (80 pts) + 1% hit under the cap
     assert(out:find("+" .. math.floor(d + 0.5), 1, true), "DPS delta from the model\n" .. out)
+    -- EH: +165 armor, -10 Stamina (-100 health): exact change from the model
+    local e = NS.Profile.Get().ehDelta(NS.ItemStats.Get(equippedHelm), NS.ItemStats.Get(newHelm))
+    assert(e < 0, "losing 100 health costs more than 165 armor gives: " .. e)
+    assert(out:find("Effective health", 1, true) and out:find(math.floor(e + 0.5) .. " EH", 1, true), out)
+    NS.Commands.Run("eh off")
+    assert(not hover(newHelm):find("Effective health", 1, true))
+    NS.Commands.Run("eh on")
 end)
 
 test("tooltip: hovering the equipped item shows its own scores", function()
     local out = hover(equippedHelm)
     assert(out:find("Equipped", 1, true) and out:find("Worth about", 1, true), out)
+    assert(out:find("Effective health", 1, true) and out:find("+%d+ EH"), out)
 end)
 
 test("tooltip: shift shows stat swings and unscored effects", function()
@@ -518,6 +555,7 @@ test("tooltip: shift shows stat swings and unscored effects", function()
     SHIFT = false
     assert(out:find("Strength", 1, true) and out:find("Hit %", 1, true), out)
     assert(out:find("1 special effect", 1, true), out)
+    assert(out:find("EH|r Stamina", 1, true) and out:find("EH|r Armor", 1, true), out)
 end)
 
 test("tooltip: rings pick the weaker equipped ring", function()
@@ -542,6 +580,8 @@ end)
 test("tooltip: empty slot is a pure upgrade, non-gear is ignored", function()
     local cloak = item(4001, "INVTYPE_CLOAK", { "Cloak", "Back", "40 Armor", "+5 Agility" })
     assert(hover(cloak):find("Upgrade", 1, true))
+    local ring = item(4003, "INVTYPE_FINGER", { "Hit Ring", "Finger", "Equip: Improves your chance to hit by 1%." })
+    assert(not hover(ring):find("Effective health", 1, true), "no defensive stat: no EH line")
     local potion = item(4002, "", { "Potion", "Use: Restores 500 health." })
     eq(hover(potion), "")
 end)

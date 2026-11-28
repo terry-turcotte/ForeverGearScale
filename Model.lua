@@ -62,6 +62,7 @@ function Model.DefaultState()
         level = 60, target = 63,
         ap = 1100, crit = 18, hit = 3, wskill = 300, wdps = 60, speed = 3.6,
         sp = 60, spcrit = 8, spellhit = 0,
+        hp = 4500, armor = 4500,
         talents = { vengeance = 0, champion = 0, sacredArbiter = 0, unsealedWrath = 0, holyStrike = 1 },
         fight = { judge = 9, execute = 0.2, uwStacks = 3 },
     }
@@ -269,4 +270,62 @@ end
 function Model.PointsPerDps(st)
     local ap = perAP(st, Model.Dps(st))
     return ap and 5 / ap or nil
+end
+
+---------------------------------------------------------------- effective health
+-- The second dimension: physical effective health, the raw damage a boss
+-- melee has to deal to kill you from full health.
+--   EH = health / (1 - armor reduction)
+-- Vanilla armor formula against an attacker of level L:
+--   reduction = armor / (armor + 400 + 85 L), capped at 75%
+-- so 1 / (1 - reduction) = 1 + armor / (400 + 85 L): EH is health times
+-- (1 + armor / K). Avoidance (dodge, parry, block, defense) lowers how often
+-- you are hit, not how much it takes to kill you, so it is not in EH.
+
+K.hpPerSta = 10            -- 1 Stamina = 10 health
+K.armorPerAgi = 2          -- 1 Agility = 2 armor
+K.armorCap = 0.75          -- armor reduction cap
+K.armorBase, K.armorPerLevel = 400, 85
+
+-- Physical EH and its parts (reduction 0-1, the K constant).
+function Model.EH(st)
+    local hp = math.max(1, st.hp or 0)
+    local armor = math.max(0, st.armor or 0)
+    local k = K.armorBase + K.armorPerLevel * (st.target or 63)
+    local dr = math.min(K.armorCap, armor / (armor + k))
+    return hp / (1 - dr), { hp = hp, armor = armor, reduction = dr, k = k }
+end
+
+-- Defensive stats that move EH, and the step used to measure each one.
+Model.EH_STEP = { sta = 10, armor = 100, agi = 10, hp = 100 }
+
+-- New state with the defensive stats of `d` added (sign = -1 removes them).
+function Model.ApplyEH(st, d, sign)
+    sign = sign or 1
+    local n = {}
+    for k, v in pairs(st) do n[k] = v end
+    local function g(id) return (d[id] or 0) * sign end
+    n.hp = (st.hp or 0) + g("hp") + g("sta") * K.hpPerSta
+    n.armor = (st.armor or 0) + g("armor") + g("agi") * K.armorPerAgi
+    return n
+end
+
+-- EH per 1 point of each defensive stat, at the current state. Raw EH, not
+-- scaled to Attack Power: 1 Stamina = 17 means it adds 17 effective health.
+function Model.EHWeights(st)
+    local base = Model.EH(st)
+    local w = {}
+    for id, step in pairs(Model.EH_STEP) do
+        w[id] = (Model.EH(Model.ApplyEH(st, { [id] = step })) - base) / step
+    end
+    return w
+end
+
+-- EH change of swapping `equipped` for `candidate` (exact, not linear), and
+-- the current EH.
+function Model.DeltaEH(st, equipped, candidate)
+    local base = Model.EH(st)
+    local d = {}
+    for id in pairs(Model.EH_STEP) do d[id] = (candidate[id] or 0) - (equipped[id] or 0) end
+    return Model.EH(Model.ApplyEH(st, d)) - base, base
 end
