@@ -17,11 +17,6 @@ local COLOR = {
     even = { 0.61, 0.56, 0.50 },
 }
 -- The game font has no arrows or symbols (they show as boxes): ASCII only.
-local VERDICT = {
-    upgrade   = "|cff78d48aUpgrade|r",
-    downgrade = "|cffff6f6fDowngrade|r",
-    sidegrade = GREY .. "Sidegrade|r",
-}
 
 -- equipLoc -> inventory slots it can go in
 local SLOTS = {
@@ -86,11 +81,12 @@ local function addSpacer(tt) tt:AddLine(" ") end
 local DPS_COLOR = "|cfff0a04b"
 local EH_COLOR = "|cff7fb2e5"
 
--- "+4.3 DPS (+1.7%)"
+-- "+1.7%"
 local function fmtDps(gain, dps)
-    local r = math.floor(gain * 10 + (gain >= 0 and 0.5 or -0.5)) / 10
-    local pct = (dps and dps > 0) and string.format(" (%s%.1f%%)", gain >= 0 and "+" or "", gain / dps * 100) or ""
-    return (r > 0 and "+" or "") .. string.format("%.1f", r) .. " DPS" .. pct
+    if not dps or dps <= 0 then return "" end
+    local p = gain / dps * 100
+    local r = math.floor(p * 10 + (p >= 0 and 0.5 or -0.5)) / 10
+    return (r > 0 and "+" or "") .. string.format("%.1f%%", r)
 end
 
 -- "+140 EH (+1.8%)"
@@ -113,20 +109,16 @@ local function render(tt, profile, res, gain, label, missCount, isEquipped, eh)
     local header = GOLD .. "Gear Scale|r " .. GREY .. "· " .. (profile.specName or "?") .. "|r"
     if isEquipped then
         tt:AddDoubleLine(header, GREY .. "Equipped|r")
-        tt:AddDoubleLine("  " .. DPS_COLOR .. "DPS score|r", fmt(res.B), 1, 1, 1, 1, 1, 1)
-        tt:AddDoubleLine("  " .. GREY .. "Worth about|r", fmtDps(gain, profile.dps), 1, 1, 1, 1, 1, 1)
+        tt:AddDoubleLine("  " .. DPS_COLOR .. "DPS|r", fmtDps(gain, profile.dps), 1, 1, 1, 1, 1, 1)
         if eh then
             tt:AddDoubleLine("  " .. EH_COLOR .. "Effective health|r", fmtEH(eh.D, profile.eh), 1, 1, 1, 1, 1, 1)
         end
         return
     end
 
-    tt:AddDoubleLine(header, VERDICT[res.verdict])
+    tt:AddLine(header)
     local c = COLOR[res.status]
-    tt:AddDoubleLine(
-        "  " .. DPS_COLOR .. "DPS score|r " .. GREY .. fmt(res.A) .. " > " .. fmt(res.B) .. "|r",
-        fmt(res.D, true), 1, 1, 1, c[1], c[2], c[3])
-    tt:AddDoubleLine("  " .. GREY .. "Model" .. (label and ("  vs " .. label) or "") .. "|r",
+    tt:AddDoubleLine("  " .. DPS_COLOR .. "DPS|r" .. (label and (GREY .. "  vs " .. label .. "|r") or ""),
         fmtDps(gain, profile.dps), 1, 1, 1, c[1], c[2], c[3])
     if eh then
         local ec = COLOR[eh.status]
@@ -154,8 +146,6 @@ local function render(tt, profile, res, gain, label, missCount, isEquipped, eh)
         if missCount > 0 then
             tt:AddLine("    " .. GREY .. missCount .. " special effect(s) not scored|r")
         end
-    elseif NS.db.showHint then
-        tt:AddLine("  " .. GREY .. "Shift: biggest stat swings|r")
     end
 end
 
