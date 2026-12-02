@@ -285,7 +285,8 @@ end
 -- so 1% more dodge pushes 1% of normal hits off the table. Block is left out
 -- (a blocked hit only loses its block value, which depends on the hit size).
 
-K.hpPerSta = 10            -- 1 Stamina = 10 health
+K.hpPerSta = 15            -- 1 Stamina = 15 health (Forever hotfix, Dec 1 2026; was 10).
+                           -- Only above the first 20 Stamina, which any character with gear is.
 K.armorPerAgi = 2          -- 1 Agility = 2 armor
 K.agiPerDodge = 20         -- paladins: 20 Agility = 1% dodge
 K.defPerPct = 0.04         -- 1 defense = 0.04% miss, dodge, parry, -0.04% crit taken
@@ -354,7 +355,7 @@ function Model.ApplyEH(st, d, sign)
 end
 
 -- EH per 1 point of each defensive stat, at the current state. Raw EH, not
--- scaled to Attack Power: 1 Stamina = 17 means it adds 17 effective health.
+-- scaled to Attack Power: 1 Stamina = 26 means it adds 17 effective health.
 function Model.EHWeights(st)
     local base = Model.EH(st)
     local w = {}
