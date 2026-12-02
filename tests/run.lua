@@ -404,7 +404,7 @@ test("model: effective health = health x (1 + armor / (400 + 85 x mob level)) / 
     local eh, x = M.EH(st)
     near(eh, 10000); near(x.reduction, 0.5)
     local w = M.EHWeights(st)
-    near(w.sta, 20, "10 health x 2"); near(w.hp, 2); near(w.armor, 5000 / 5755)
+    near(w.sta, 30, "15 health x 2"); near(w.hp, 2); near(w.armor, 5000 / 5755)
     -- 1% dodge removes 1% of hits: 1 / 0.99
     near(w.dodge, 10000 / 0.99 - 10000); near(w.parry, w.dodge)
     -- Agility: 2 armor and 1/20 % dodge
@@ -419,13 +419,13 @@ test("model: effective health = health x (1 + armor / (400 + 85 x mob level)) / 
     near(x.table.miss, 0.044); near(x.table.crit, 0.056); near(x.table.crush, 0.15)
     -- exact swap, cross term included: +10 Sta and +100 armor
     local d = M.DeltaEH(st, { sta = 5 }, { sta = 15, armor = 100 })
-    near(d, 5100 * (1 + 5855 / 5755) - 10000)
+    near(d, 5150 * (1 + 5855 / 5755) - 10000)
 end)
 
 test("profile + tooltip: effective health dimension", function()
     NS.Profile.Invalidate()
     local p = NS.Profile.Get()
-    near(p.eh, 10000, "from UnitHealthMax and UnitArmor, vs a level 60 mob"); near(p.ehWeights.sta, 20)
+    near(p.eh, 10000, "from UnitHealthMax and UnitArmor, vs a level 60 mob"); near(p.ehWeights.sta, 30)
     assert(p.ehWeights.dodge > 100 and p.ehWeights.def > 0, "avoidance counts")
     eq(p.weights.sta, nil, "Stamina still has no DPS weight")
     NS.Commands.Run("status")
@@ -565,9 +565,9 @@ test("tooltip: upgrade lines added", function()
     assert(d > 80, d)   -- 8 Str (80 pts) + 1% hit under the cap
     local pct = string.format("+%.1f%%", math.floor(gain / NS.Profile.Get().dps * 1000 + 0.5) / 10)
     assert(out:find("DPS|r || " .. pct, 1, true), "DPS change as % of current DPS, " .. pct .. "\n" .. out)
-    -- EH: +165 armor, -10 Stamina (-100 health): exact change from the model
+    -- EH: +165 armor, -10 Stamina (-150 health): exact change from the model
     local e = NS.Profile.Get().ehDelta(NS.ItemStats.Get(equippedHelm), NS.ItemStats.Get(newHelm))
-    assert(e < 0, "losing 100 health costs more than 165 armor gives: " .. e)
+    assert(e < 0, "losing 150 health costs more than 165 armor gives: " .. e)
     assert(out:find("Effective health", 1, true) and out:find(math.floor(e + 0.5) .. " EH", 1, true), out)
     NS.Commands.Run("eh off")
     assert(not hover(newHelm):find("Effective health", 1, true))
