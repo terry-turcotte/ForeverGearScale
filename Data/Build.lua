@@ -18,10 +18,12 @@ NS.BUILD = {
         divineIntellect = 5, -- +2% Intellect per rank
         improvedSeals = 5,   -- +3% Seal and Judgement damage per rank
         precision = 3,       -- +1% melee hit per rank (already on your character sheet)
-        holyConduit = 2,     -- mana cost of Hammer of Wrath & co: no DPS effect (mana isn't modelled)
+        holyConduit = 2,     -- -20% mana cost per rank on Consecration and Hammer of Wrath
         -- Retribution
+        benediction = 5,     -- -2% mana cost per rank on seals, Holy Strike, Consecration
         improvedJudgement = 2, -- Judgement cooldown -1 sec per rank (10 -> 8 sec)
         conviction = 3,      -- +2% crit per rank (already on your character sheet)
+        sanctifiedJudgement = 3, -- Judgement gives back 60% of the judged seal's mana
         twoHandSpec = 3,     -- Two-Handed Weapon Specialization: +2% Physical and Holy damage per rank
         vengeance = 3,       -- +1% Physical and Holy damage per rank per stack, 5 stacks
         champion = 5,        -- Champion of the Light: 12% of Intellect as spell damage per rank
@@ -33,7 +35,9 @@ NS.BUILD = {
         { "divineStrength", "Divine Strength" }, { "divineIntellect", "Divine Intellect" },
         { "improvedSeals", "Improved Seals" }, { "precision", "Precision" },
         { "holyConduit", "Holy Conduit" },
+        { "benediction", "Benediction" },
         { "improvedJudgement", "Improved Judgement" }, { "conviction", "Conviction" },
+        { "sanctifiedJudgement", "Sanctified Judgement" },
         { "twoHandSpec", "Two-Handed Weapon Specialization" },
         { "vengeance", "Vengeance" }, { "champion", "Champion of the Light" },
         { "sacredArbiter", "Sacred Arbiter" }, { "unsealedWrath", "Unsealed Wrath" },
@@ -44,7 +48,9 @@ NS.BUILD = {
         divineIntellect = "Intellect from gear x(1 + 2%/rank)",
         improvedSeals = "Seal of Command, Righteousness and Judgement damage +3%/rank",
         precision = "+1% hit/rank, already counted in your sheet's hit",
-        holyConduit = "mana only: no DPS effect",
+        holyConduit = "Consecration and Hammer of Wrath cost -20%/rank",
+        benediction = "seals, Holy Strike and Consecration cost -2%/rank",
+        sanctifiedJudgement = "Judgement gives back 20%/rank of the seal's cost",
         improvedJudgement = "Judgement every 10 - 1/rank sec (unless you /fgs set judge)",
         conviction = "+2% crit/rank, already counted in your sheet's crit",
         twoHandSpec = "Physical and Holy damage +2%/rank (two-hander)",
@@ -55,7 +61,8 @@ NS.BUILD = {
     },
     maxRank = {
         divineStrength = 5, divineIntellect = 5, improvedSeals = 5, precision = 3, holyConduit = 3,
-        improvedJudgement = 2, conviction = 3, twoHandSpec = 3, vengeance = 3, champion = 5, sacredArbiter = 1, unsealedWrath = 1,
+        improvedJudgement = 2, conviction = 3, twoHandSpec = 3, vengeance = 3,
+        benediction = 5, sanctifiedJudgement = 3, champion = 5, sacredArbiter = 1, unsealedWrath = 1,
     },
     level = 60,   -- the model always plays a level 60 vs a level 63 boss
 }

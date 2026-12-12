@@ -54,6 +54,10 @@ local SPELLBOOK = {
     ["Holy Strike"] = { 900008, { "Holy Strike", "Melee Range", "10 sec cooldown",
         "An instant strike that causes 50% of weapon damage plus 40 Holy damage." } },
     ["Seal of Righteousness"] = { 20293, { "Seal of Righteousness", "Fills the Paladin with holy spirit for 30 sec, granting each melee attack 33 additional Holy damage. Unleashing this Seal's energy will judge an enemy, instantly causing 90 to 100 Holy damage." } },
+    ["Consecration"] = { 20924, { "Consecration", "Rank 5", "565 Mana", "8 sec cooldown",
+        "Consecrates the land beneath the Paladin, doing 384 Holy damage over 8 sec to enemies who enter the area." } },
+    ["Judgement"] = { 20271, { "Judgement", "6% of base mana", "10 yd range", "10 sec cooldown",
+        "Unleashes the energy of a Seal spell upon an enemy." } },
     ["Seal of Command"] = { 20920, { "Seal of Command", "Gives the Paladin a chance to deal additional Holy damage equal to 70% of normal weapon damage. Lasts 30 sec. Unleashing this Seal's energy will judge an enemy, instantly causing 68.5 to 73.5 Holy damage, 137 to 147 if the target is stunned or incapacitated." } },
 }
 BY_ID = {}   -- global: the C_TooltipInfo stub above reads it
@@ -64,7 +68,15 @@ C_Spell = { GetSpellInfo = function(name)
 end }
 -- Character sheet: a geared level 60 Ret.
 local SHEET = { level = 60, ap = 1200, crit = 20, hit = 2, spellhit = 0, spcrit = 9, sp = 80,
-    speed = 3.6, skill = 300, hp = 5000, armor = 5500, dodge = 0, parry = 0, def = 300 }
+    speed = 3.6, skill = 300, hp = 5000, armor = 5500, dodge = 0, parry = 0, def = 300,
+    str = 300, agi = 100, sta = 250, int = 150, spi = 80, mana = 4000, regen = 10 }
+local STAT_ORDER = { "str", "agi", "sta", "int", "spi" }
+function UnitStat(_, i) local v = SHEET[STAT_ORDER[i]]; return v, v, 0, 0 end
+function UnitPowerMax() return SHEET.mana end
+function GetManaRegen() return 0, SHEET.regen end
+-- Player buffs: list of { name, spellId, points }
+local AURAS = {}
+C_UnitAuras = { GetAuraDataByIndex = function(_, i) return AURAS[i] end }
 function UnitLevel() return SHEET.level end
 function UnitAttackPower() return SHEET.ap - 200, 200, 0 end
 function GetCritChance() return SHEET.crit end
@@ -239,6 +251,7 @@ local function state(over)
     local st = M.DefaultState()
     st.target = 63   -- the mechanics tests run against a boss (hit cap 9%)
     st.talents = { vengeance = 3, champion = 5, sacredArbiter = 1, holyStrike = 1 }
+    st.regen = 200   -- the mechanics tests never run out of mana
     for k, v in pairs(over or {}) do st[k] = v end
     return st
 end
@@ -366,6 +379,72 @@ test("model: swap delta is exact across the hit cap", function()
     assert(M.Delta(st, { wdps = 60, speed = 3.6 }, { wdps = 60, speed = 3.9 }) > 0)
 end)
 
+test("parser: mana costs and Consecration ticks", function()
+    eq(NS.Parser.Cost({ "Hammer of Wrath", "Rank 3", "425 Mana", "30 yd range" }), 425)
+    local c, pct = NS.Parser.Cost({ "Judgement", "6% of base mana", "10 sec cooldown" })
+    eq(c, nil); near(pct, 0.06)
+    local _, fr = NS.Parser.Cost({ "Jugement", "6 % de la mana de base" })
+    near(fr, 0.06)
+    eq(NS.Parser.Cost({ "Holy Strike", "gives 59 mana to the attacker" }), nil, "only a cost line")
+    near(NS.Parser.Consecration({ "Consecrates the land beneath the Paladin, doing 384 Holy damage over 8 sec to enemies who enter the area." }), 48)
+    near(NS.Parser.Consecration({ "inflige 384 points de dégâts du Sacré en 8 sec" }), 48)
+end)
+
+test("model: buffs on and off are a round trip (Kings multiplies the others)", function()
+    local st = state({ str = 300, agi = 100, int = 150, spi = 80, sta = 250, mana = 4000, regen = 10 })
+    st.talents.divineStrength, st.talents.divineIntellect = 5, 5
+    local list = {}
+    for _, b in ipairs(NS.BUFFS) do list[#list + 1] = b.stats end
+    local on = M.AddBuffs(st, list)
+    -- Strength of Earth 42 + Mark 16, x1.1 (Divine Strength), then x1.1 (Kings)
+    near(on.str, (300 + 58 * 1.1) * 1.1)
+    near(on.ap, st.ap + 112 + 115 + 2 * (on.str - 300))
+    near(on.regen, 10 + (36 + 25) / 5)
+    local off = M.RemoveBuffs(on, list)
+    for _, k in ipairs({ "str", "agi", "int", "ap", "crit", "sp", "spcrit", "mana", "regen" }) do
+        assert(math.abs(off[k] - st[k]) < 1e-6, k .. ": " .. st[k] .. " -> " .. off[k])
+    end
+end)
+
+test("model: mana shares and Consecration", function()
+    local rich = state()
+    local d1, a = M.Dps(rich)
+    near(a.shares.cons, 1); near(a.shares.seals, 1)
+    assert(a.consecration > 0, "Consecration on cooldown")
+    -- out of mana: Consecration goes first, then the seal twist
+    local poor = state({ regen = 1, mana = 2500 })
+    local d2, b = M.Dps(poor)
+    assert(b.shares.cons < 0.6 and b.shares.seals < 1 and b.shares.judge > b.shares.seals, "priority when dry")
+    assert(d2 < d1)
+    -- so Intellect and mp5 are worth more when mana runs dry
+    local wr, wp = M.Weights(rich), M.Weights(poor)
+    assert(wp.int > wr.int * 1.5, wr.int .. " vs " .. wp.int); assert(wp.mp5 > 0); near(wr.mp5, 0)
+    -- Consecration: off when not known, spell crit helps it
+    local st = state(); st.spells = { consecration = { known = false } }
+    local _, c = M.Dps(st)
+    eq(c.consecration, 0)
+    local _, e = M.Dps(state({ spcrit = 30 }))
+    assert(e.consecration > a.consecration)
+    -- a tooltip cost replaces the constant: a cheaper Consecration lasts longer
+    local cheap = state({ regen = 1, mana = 2500 }); cheap.spells = { consecration = { known = true, cost = 100 } }
+    local _, f = M.Dps(cheap)
+    assert(f.shares.cons > b.shares.cons)
+end)
+
+test("model: raid scenario adds Windfury, Judgement of Wisdom and boss armor", function()
+    local st = state({ regen = 1, mana = 2500 })
+    local _, a = M.Dps(st)
+    eq(a.windfury, 0)
+    st.windfuryAP, st.jowMana = 246, 59
+    local _, b = M.Dps(st)
+    assert(b.windfury > 0 and b.soc > a.soc, "Windfury hits proc Seal of Command")
+    assert(b.shares.cons > a.shares.cons, "Judgement of Wisdom pays for Consecration")
+    st.targetArmor = 3731
+    local _, c = M.Dps(st)
+    near(c.white / b.white, 1 - 3731 / (3731 + 400 + 85 * 60))
+    near(c.consecration, b.consecration, "armor doesn't touch Holy damage")
+end)
+
 ---------------------------------------------------------------- scoring
 test("scoring: verdicts on DPS only", function()
     local w = NS.RET.weights
@@ -382,7 +461,9 @@ end)
 test("profile: reads the sheet and talents, live weights", function()
     local p = NS.Profile.Get()
     eq(p.specName, "Retribution")
-    eq(p.state.ap, 1200); eq(p.state.crit, 20); eq(p.state.hit, 2); eq(p.state.sp, 80)
+    eq(p.live.ap, 1200); eq(p.live.crit, 20); eq(p.live.hit, 2); eq(p.live.sp, 80)
+    eq(p.state.ap, 1312, "own buffs: + Blessing of Might"); eq(p.state.mana, 4000); eq(p.state.regen, 10)
+    eq(p.state.baseMana, 4000 - 20 - 15 * 130)
     eq(p.state.target, 60, "a mob of your level"); eq(p.state.mobLevel, 60)
     eq(p.state.talents.vengeance, 3); eq(p.state.talents.champion, 5); eq(p.state.talents.sacredArbiter, 1)
     eq(p.state.talents.holyStrike, 1); eq(p.state.talents.unsealedWrath, 1)
@@ -392,15 +473,19 @@ test("profile: reads the sheet and talents, live weights", function()
     near(p.state.wdps, 60, "weapon DPS backed out of the sheet damage")
     near(p.state.spells.how.base, 332, "Hammer of Wrath read from its tooltip")
     near(p.state.spells.soc.base, 71); near(p.state.spells.holyStrike.base, 40)
-    assert(p.parts.how > 0)
+    near(p.state.spells.consecration.tick, 48); eq(p.state.spells.consecration.cost, 565)
+    near(p.state.spells.judgement.costPct, 0.06); eq(p.state.spells.how.cost, 425)
+    assert(p.parts.consecration > 0, "Consecration in the rotation")
+    eq(p.parts.how, 0, "own buffs: out of mana by the execute phase (as in the simulator)")
+    assert(p.raid.parts.how > 0)
     local saved = SPELLBOOK["Hammer of Wrath"]
     SPELLBOOK["Hammer of Wrath"] = nil; NS.Profile.Invalidate()
-    eq(NS.Profile.Get().parts.how, 0, "not in the spellbook")
+    eq(NS.Profile.Get().raid.parts.how, 0, "not in the spellbook")
     SPELLBOOK["Hammer of Wrath"] = saved
     SHEET.level = 43; SHEET.skill = 215; NS.Profile.Invalidate()
     eq(NS.Profile.Get().state.level, 60, "always computed as a level 60")
     eq(NS.Profile.Get().state.wskill, 300, "a level 60's weapon skill, not a leveling one")
-    assert(NS.Profile.Get().parts.how > 0)
+    assert(NS.Profile.Get().raid.parts.how > 0)
     SHEET.level = 60; SHEET.skill = 300; NS.Profile.Invalidate()
     NS.Commands.Run("spells")
     near(p.weights.str, 11, "Divine Strength 5/5: 1 Str = 1.1 Str = 2.2 AP"); assert(p.weights.hit > 50); eq(p.weights.sta, nil)
@@ -434,6 +519,32 @@ test("model: effective health = health x (1 + armor / (400 + 85 x mob level)) / 
     -- exact swap, cross term included: +10 Sta and +100 armor
     local d = M.DeltaEH(st, { sta = 5 }, { sta = 15, armor = 100 })
     near(d, 5100 * (1 + 5855 / 5755) - 10000)
+end)
+
+test("profile: own buffs vs raid buffs, active buffs taken off first", function()
+    NS.Profile.Invalidate()
+    local p = NS.Profile.Get()
+    eq(p.own.label, "own buffs"); eq(p.raid.label, "raid buffs")
+    eq(p.own.state.target, 60, "a mob of your level"); eq(p.own.state.targetArmor, NS.MobArmor(60))
+    eq(p.raid.state.target, 63); eq(p.raid.state.targetArmor, 976)
+    eq(p.raid.state.windfuryAP, 246); eq(p.own.state.windfuryAP, 0); eq(p.own.state.jotc, 161)
+    assert(p.raid.dps > p.own.dps * 1.3, p.own.dps .. " / " .. p.raid.dps)
+    -- a low rank of Might and Kings on you now: taken off, then the scenario's put on
+    AURAS = { { name = "Blessing of Might", spellId = 19835, points = { 55 } },
+              { name = "Blessing of Kings", spellId = 20217, points = { 10 } } }
+    NS.Profile.Invalidate()
+    local q = NS.Profile.Get()
+    eq(#q.activeBuffs, 2)
+    local un = 300 / 1.1   -- Strength without Kings
+    near(q.own.state.str, un); near(q.own.state.ap, 1200 - 55 - 2 * (300 - un) + 112)
+    -- raid over own: the raid's Kings multiplies a smaller Strength now
+    near(q.raid.state.ap - q.own.state.ap, p.raid.state.ap - p.own.state.ap - 2 * 0.1 * (300 - un))
+    -- an aura value out of range falls back to the table
+    AURAS = { { name = "Battle Shout", spellId = 6673, points = { 9999 } } }
+    NS.Profile.Invalidate()
+    near(NS.Profile.Get().own.state.ap, 1200 - 115 + 112)
+    AURAS = {}
+    NS.Profile.Invalidate()
 end)
 
 test("profile + tooltip: effective health dimension", function()
@@ -480,10 +591,12 @@ end)
 test("profile: unknown spellbook (other language) falls back to the constants", function()
     local old = C_Spell
     C_Spell = nil
+    SHEET.regen = 100   -- Consecration is assumed known: keep mana out of it
     NS.Profile.Invalidate()
     local p = NS.Profile.Get()
     eq(p.state.spells, nil); assert(p.parts.how > 0, "level rule only")
-    C_Spell = old
+    assert(p.parts.consecration > 0, "Consecration assumed known")
+    C_Spell = old; SHEET.regen = 10
     NS.Profile.Invalidate()
 end)
 
@@ -520,7 +633,7 @@ end)
 test("profile: secret values in combat keep the last reading", function()
     issecretvalue = function(v) return v == 1200 - 200 end
     NS.Profile.Invalidate()
-    eq(NS.Profile.Get().state.ap, 1200)
+    eq(NS.Profile.Get().live.ap, 1200)
     issecretvalue = nil
     NS.Profile.Invalidate()
 end)
@@ -578,7 +691,11 @@ test("tooltip: upgrade lines added", function()
     local d, gain = NS.Profile.Get().dpsDelta(NS.ItemStats.Get(equippedHelm), NS.ItemStats.Get(newHelm))
     assert(d > 80, d)   -- 8 Str (80 pts) + 1% hit under the cap
     local pct = string.format("+%.1f%%", math.floor(gain / NS.Profile.Get().dps * 1000 + 0.5) / 10)
-    assert(out:find("DPS|r || " .. pct, 1, true), "DPS change as % of current DPS, " .. pct .. "\n" .. out)
+    assert(out:find("own buffs|r || " .. pct, 1, true), "DPS change as % of current DPS, " .. pct .. "\n" .. out)
+    local _, rgain = NS.Profile.Get().raid.dpsDelta(NS.ItemStats.Get(equippedHelm), NS.ItemStats.Get(newHelm))
+    local rpct = string.format("+%.1f%%", math.floor(rgain / NS.Profile.Get().raid.dps * 1000 + 0.5) / 10)
+    assert(out:find("raid buffs|r || " .. rpct, 1, true), "raid row, " .. rpct .. "\n" .. out)
+    assert(out:find("120 sec fight", 1, true), out)
     -- EH: +165 armor, -10 Stamina (-100 health): exact change from the model
     local e = NS.Profile.Get().ehDelta(NS.ItemStats.Get(equippedHelm), NS.ItemStats.Get(newHelm))
     assert(e < 0, "losing 100 health costs more than 165 armor gives: " .. e)
@@ -590,7 +707,7 @@ end)
 
 test("tooltip: hovering the equipped item shows its own scores", function()
     local out = hover(equippedHelm)
-    assert(out:find("Equipped", 1, true) and out:find("DPS|r || %+%d+%.%d%%"), out)
+    assert(out:find("Equipped", 1, true) and out:find("own buffs|r || %+%d+%.%d%%"), out)
     assert(out:find("Effective health", 1, true) and out:find("+%d+ EH"), out)
 end)
 
@@ -625,7 +742,7 @@ end)
 test("tooltip: empty slot is a pure upgrade, non-gear is ignored", function()
     local cloak = item(4001, "INVTYPE_CLOAK", { "Cloak", "Back", "40 Armor", "+5 Agility" })
     local out = hover(cloak)
-    assert(out:find("DPS|r || %+%d+%.%d%%"), out)
+    assert(out:find("own buffs|r || %+%d+%.%d%%"), out)
     local ring = item(4003, "INVTYPE_FINGER", { "Hit Ring", "Finger", "Equip: Improves your chance to hit by 1%." })
     assert(not hover(ring):find("Effective health", 1, true), "no defensive stat: no EH line")
     local potion = item(4002, "", { "Potion", "Use: Restores 500 health." })

@@ -30,6 +30,8 @@ local SPELLS = {
     holyStrike = { "Holy Strike", "Frappe sacrée" },
     soc = { "Seal of Command", "Sceau d'autorité" },
     sor = { "Seal of Righteousness", "Sceau de piété" },
+    consecration = { "Consecration", "Consécration" },
+    judgement = { "Judgement", "Jugement" },
 }
 Character.SPELLS = SPELLS
 
@@ -47,7 +49,12 @@ function Character.ReadSpells()
         if id then
             any = true
             local lines = C.GetSpellLines(id)
-            local s = key == "sor" and { base = NS.Parser.SealHit(lines) } or NS.Parser.Spell(lines)
+            local s
+            if key == "sor" then s = { base = NS.Parser.SealHit(lines) }
+            elseif key == "consecration" then s = { tick = NS.Parser.Consecration(lines) }
+            elseif key == "judgement" then s = {}
+            else s = NS.Parser.Spell(lines) end
+            s.cost, s.costPct = NS.Parser.Cost(lines)
             s.known, s.id, s.lines = true, id, lines
             out[key] = s
         else
@@ -55,7 +62,8 @@ function Character.ReadSpells()
         end
     end
     if not any then return nil end
-    out.soc.known, out.sor.known = nil, nil   -- not having a Seal doesn't turn anything off
+    -- not having a Seal (or Judgement) doesn't turn anything off
+    out.soc.known, out.sor.known, out.judgement.known = nil, nil, nil
     return out
 end
 
@@ -97,6 +105,19 @@ function Character.Read(fight, overrides)
     -- the bonus (gear, racial) is read.
     local skill, mod = call(UnitAttackBothHands, "player")
     set("wskill", skill and st.level * 5 + math.max(0, num(mod) or 0))
+
+    -- Primary stats, mana and in-combat regen (the "casting" rate).
+    for i, field in ipairs({ "str", "agi", "sta", "int", "spi" }) do
+        local _, eff = call(UnitStat, "player", i)
+        set(field, eff)
+    end
+    set("mana", call(UnitPowerMax, "player", 0))
+    local _, casting = call(GetManaRegen)
+    set("regen", casting)
+    -- Base mana: max mana less what Intellect gives (the first 20 give 1 each).
+    local int = st.int or 0
+    local base = (st.mana or 0) - math.min(int, 20) - 15 * math.max(0, int - 20)
+    if base > 0 then st.baseMana = base end
 
     -- Effective health: max health and armor after buffs (UnitArmor's 2nd value).
     set("hp", call(UnitHealthMax, "player"))
@@ -141,6 +162,7 @@ function Character.Read(fight, overrides)
         judge = fight.judge,   -- nil: on cooldown (Improved Judgement)
         execute = fight.execute or NS.Model.DEFAULT_FIGHT.execute,
         uwStacks = fight.uwstacks or NS.Model.DEFAULT_FIGHT.uwStacks,
+        length = NS.Model.DEFAULT_FIGHT.length,
     }
     -- The mob: your own level unless you set one. Effective health uses its
     -- real level; the DPS model (always a level 60) keeps the level gap.
@@ -148,4 +170,42 @@ function Character.Read(fight, overrides)
     st.mobLevel = fight.target or charLevel
     st.target = math.max(1, st.level + (st.mobLevel - charLevel))
     return st, est
+end
+
+---------------------------------------------------------------- buffs
+
+-- Stats of a buff from Data/Buffs.lua; the aura's own value wins for its
+-- `point` stat when the game gives a sane one (a lower rank).
+local function buffStats(b, aura)
+    local s = {}
+    for k, v in pairs(b.stats) do s[k] = v end
+    local v = aura and aura.points and aura.points[1]
+    if b.point and type(v) == "number" and v > 0 and v <= 3 * b.stats[b.point] then s[b.point] = v end
+    return s
+end
+Character.BuffStats = buffStats
+
+-- The buffs of Data/Buffs.lua you have now: list of { key, stats }. Only
+-- those on the character sheet (they are taken off it).
+function Character.ActiveBuffs()
+    local auras = NS.Compat.GetPlayerBuffs()
+    local out = {}
+    for _, b in ipairs(NS.BUFFS) do
+        if b.sheet ~= false then
+            local names, ids = {}, {}
+            for _, id in ipairs(b.ids) do
+                ids[id] = true
+                local n = C.GetSpellName(id)
+                if n then names[n] = true end
+            end
+            for _, n in ipairs(b.names) do names[n] = true end
+            for _, a in ipairs(auras) do
+                if (a.spellId and ids[a.spellId]) or (a.name and names[a.name]) then
+                    out[#out + 1] = { key = b.key, stats = buffStats(b, a) }
+                    break
+                end
+            end
+        end
+    end
+    return out
 end

@@ -202,3 +202,24 @@ function Parser.SealHit(lines)
         or text:match("(%d+[%.,]?%d*)%s+points? de dégâts du sacré supplémentaires")
     return n and tonum(n) or nil
 end
+
+-- A spell's mana cost from its tooltip: "565 Mana" (flat), or "6% of base
+-- mana" / "6 % de la mana de base" (returned as a fraction, second value).
+function Parser.Cost(lines)
+    for _, l in ipairs(lines or {}) do
+        local t = l:lower():gsub("^%s+", ""):gsub("%s+$", "")
+        local pct = t:match("^(%d+[%.,]?%d*)%s*%%.-mana")
+        if pct then return nil, tonum(pct) / 100 end
+        local n = t:match("^(%d+)%s*mana$") or t:match("^mana%s*:?%s*(%d+)$")
+        if n then return tonum(n) end
+    end
+end
+
+-- Consecration: damage per tick (one a second) from "384 Holy damage over
+-- 8 sec" / "384 points de dégâts du Sacré en 8 sec".
+function Parser.Consecration(lines)
+    local text = table.concat(lines or {}, "\n"):lower()
+    local dmg, dur = text:match("(%d+)%s+holy damage over%s+(%d+)%s*sec")
+    if not dmg then dmg, dur = text:match("(%d+)%s+points? de dégâts du sacré en%s+(%d+)%s*sec") end
+    if dmg and tonum(dur) > 0 then return tonum(dmg) / tonum(dur) end
+end

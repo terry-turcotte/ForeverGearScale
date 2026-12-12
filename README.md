@@ -3,7 +3,12 @@
 # Forever Gear Scale
 
 A **WoW Forever** addon that answers "is this piece better for me?" right in the item tooltip.
-It is built for **Retribution Paladins only**. It reads your **character sheet**, assumes a **12/8/31 Seal of Command build at level 60** (Forever's talent API can't be read reliably, so it goes by build), runs a small Ret damage model on that, and tells you how much **DPS** the item you hover would gain or lose against what you wear. Next to DPS it shows a second dimension, **Effective health** (EH): how much raw melee damage a mob of your level has to swing at you, on average, to kill you. Stamina, armor, Agility, defense, dodge, parry and flat health are each worth their EH. Everything is computed against a **mob of your own level** (this is a levelling tool, not a raid one). Mana and other sustain stats are not scored.
+It is built for **Retribution Paladins only**. It reads your **character sheet**, assumes a **12/8/31 Seal of Command build at level 60** (Forever's talent API can't be read reliably, so it goes by build), runs a small Ret damage model on that, and tells you how much **DPS** the item you hover would gain or lose against what you wear. Next to DPS it shows a second dimension, **Effective health** (EH): how much raw melee damage a mob of your level has to swing at you, on average, to kill you. Stamina, armor, Agility, defense, dodge, parry and flat health are each worth their EH. DPS is shown twice, for a **120 sec fight** with Consecration in the rotation and your mana counted:
+
+- **own buffs**: only what a Ret paladin gives itself (Blessing of Might, Judgement of the Crusader), against a **mob of your own level**. This is the levelling row.
+- **raid buffs**: the classic raid buffs (Kings, Might, Wisdom, Battle Shout, Strength of Earth, Grace of Air, Windfury, Mark of the Wild, Arcane Intellect, Leader of the Pack, Mana Spring) and debuffs (Judgement of Wisdom, Sunder Armor, Faerie Fire), against a **level 63 boss**. This is the max-level row.
+
+Buffs you have on you when the tooltip is computed are taken off your sheet first, so both rows are the same whatever you are buffed with.
 
 The DPS weights are **live**: they are worked out from your current stats, so they change as you gear. Hit is worth nothing once you are at the cap, crit is worth less once Vengeance never drops, and Intellect is worth more with Champion of the Light. Swaps are scored on the full model, not with linear weights, so a piece that takes you over the hit cap only gets credit for the hit that still counts.
 
@@ -13,7 +18,9 @@ It is the in-game version of the *Gear Scale* web page (Ret Paladin), with the s
 Lionheart Helm
 ...
 Gear Scale · Retribution
-  DPS                                      +1.8%
+Gear Scale · Retribution                   120 sec fight
+  DPS own buffs  vs Ring 2                 +1.8%
+  DPS raid buffs                           +1.2%
   Effective health 548 > 488    -60 EH (-0.6%)
 ```
 
@@ -27,8 +34,8 @@ Gear Scale · Retribution
 
 | Command | What it does |
 |---|---|
-| `/fgs status` | What was read from your character (AP, crit, hit, weapon, spell damage, health, armor), the build used, the model's DPS split, average Vengeance stacks, and anything it had to guess |
-| `/fgs weights` | DPS points per 1 point of each stat (1 AP = 5), live from your stats; `*` marks the ones you pinned. Then the EH each defensive stat adds |
+| `/fgs status` | What was read from your character (AP, crit, hit, weapon, spell damage, mana, regen, health, armor), the buffs taken off, the build used, the DPS of both rows with their split and mana (share of the fight each spell is cast), average Vengeance stacks, and anything it had to guess |
+| `/fgs weights` | DPS points per 1 point of each stat (1 AP = 5), live from your stats, own buffs / raid buffs; `*` marks the ones you pinned. Then the EH each defensive stat adds |
 | `/fgs weight <stat> <points>` | Pins one stat's weight by hand (e.g. `/fgs weight crit 120`). It stops following the model |
 | `/fgs unpin <stat>` | That stat follows the model again |
 | `/fgs set target 33` | Mob level (default: your own level). EH uses that level; the DPS model keeps the level gap (a level 30 vs 33 is played as a 60 vs 63) |
@@ -38,7 +45,7 @@ Gear Scale · Retribution
 | `/fgs set <talent> <rank\|auto>` | Changes one rank of the build: `divinestrength`, `divineintellect`, `improvedseals`, `precision`, `vengeance`, `champion`, `arbiter`, `unsealed` (`auto` = back to the build) |
 | `/fgs set uwstacks 2\|3` | Unsealed Wrath: how many Seal of Command stacks you bank before the Seal of Righteousness swing (default 3). `/fgs status` shows the DPS at 2 and at 3 |
 | `/fgs set holystrike 0\|1` | Takes Holy Strike out of the rotation, or puts it back (default: in) |
-| `/fgs spells` | The Hammer of Wrath, Holy Strike, Seal of Command and Seal of Righteousness numbers read from your spellbook (damage, weapon %, cooldown), with the tooltip text: paste it in a bug report if a number looks wrong |
+| `/fgs spells` | The Hammer of Wrath, Holy Strike, Seal of Command, Seal of Righteousness, Consecration and Judgement numbers read from your spellbook (damage, weapon %, cooldown, mana cost), with the tooltip text: paste it in a bug report if a number looks wrong |
 | `/fgs reset` | Unpins everything; fight settings and talents back to the build |
 | `/fgs export` / `/fgs import <string>` | Copy weights as text: `str=10;agi=8.4;crit=166;…`. Imported stats are pinned. Old 3-axis strings (`str=10/0.3/0;…\|prio=…`) still import; only the DPS number is kept |
 | `/fgs eh on` / `/fgs eh off` | Shows or hides the Effective health line (default: on) |
@@ -100,6 +107,7 @@ sequenceDiagram
 | `ForeverGearScale.toc`, `ForeverGearScale_Camelot.toc` | Manifest, `## Interface: 16001`. Same file twice, so the client finds it with either suffix rule | — |
 | `Compat.lua` | Wraps the Blizzard calls, with fallbacks to older globals: `C_Item.GetItemInfoInstant`, `C_TooltipInfo.GetHyperlink` (or a hidden scan tooltip), `TooltipUtil.GetDisplayedItem`, `issecretvalue` | yes, only here |
 | `Data/Stats.lua` | Stat ids and names, the same as the web page | no |
+| `Data/Buffs.lua` | **The two DPS rows**: the buffs (spell ids, amounts) of the own-buffs and raid-buffs scenarios, and the boss and mob armor | no |
 | `Data/Build.lua` | **The talent build** (12/8/31): ranks, what each one does, max ranks. The DPS model always plays a level 60, against a mob of its level | no |
 | `Data/Presets.lua` | **Fallback Ret DPS weights** (`NS.RET`), the web page's numbers, used only for stats the model doesn't cover | no |
 | `Parser.lua` | Tooltip text to stats, English and French. Skips set bonuses, flavor text, *Use:* and *Chance on hit:* (counted as "not scored") | no |
@@ -133,18 +141,23 @@ Each DPS weight is 5 × (DPS gained by 1 point of the stat) ÷ (DPS gained by 1 
 - **Melee attack table** against the mob level (default your level): miss (5% cap vs your level, 8% vs +3, Forever's hit cap), dodge (6.5% vs +3, lowered by **expertise**: "Reduces chance to be Dodged or Parried by x%", as on the Soulforge set; parry is ignored since you attack from behind), glancing blows, crit suppression, weapon skill. Expertise worn is added up from your items, since the sheet has no field for it.
 - **White swings** with your weapon DPS and speed, plus Attack Power.
 - **Seal of Command**: 7 procs per minute, 70% weapon damage + 20% of spell damage. Slower weapons hit harder per proc, so weapon speed counts on weapon swaps.
-- **Unsealed Wrath** (Ret capstone), played as a seal twist: you bank `uwstacks` Seal of Command stacks (one per landed hit), switch to Seal of Righteousness for one landed swing, then back. That swing releases every banked copy, each with Seal of Command's normal proc chance, and adds Righteousness's Holy damage (no crit). So you get more Seal of Command procs per minute, which makes weapon DPS, Attack Power and hit a bit more valuable. Not modelled: the two extra global cooldowns and the mana of each twist.
+- **Unsealed Wrath** (Ret capstone), played as a seal twist: you bank `uwstacks` Seal of Command stacks (one per landed hit), switch to Seal of Righteousness for one landed swing, then back. That swing releases every banked copy, each with Seal of Command's normal proc chance, and adds Righteousness's Holy damage twice (its own and its stored copy, no crit). So you get more Seal of Command procs per minute, which makes weapon DPS, Attack Power and hit a bit more valuable. The mana of each twist is counted (below); the two extra global cooldowns are not.
+- **Consecration** on cooldown (8 sec) while you have 10% mana or more, after everything else: 8 ticks of 39 Holy + 4.2% of spell damage (or what your tooltip says), on the **spell** table: spell hit and spell crit (x1.5) count for it.
+- **Mana over a 120 sec fight**: what each spell costs (from its tooltip when it can be read; Benediction, Holy Conduit and Sanctified Judgement taken off), your mana pool and your in-combat regen. When you run low, the rotation drops Consecration first (under 10% mana), then the seal twist, then Holy Strike; Judgement goes last since Sanctified Judgement gives most of it back. This is where **Intellect** and **mp5** get their value: a lot when you run dry (own buffs), little with raid regen.
+- **Raid row only**: Windfury Totem (20% chance on landed swings, Holy Strike and Judgement for an extra hit with +246 AP, which can proc Seal of Command), Judgement of Wisdom (50% chance per hit for 59 mana) and boss armor after Sunder Armor and Faerie Fire (976). Both rows have Judgement of the Crusader (+161 Holy damage taken, scaled by each spell's coefficient). Own buffs: the armor of a mob of your level.
 - **Holy Strike** on cooldown (10 sec): a melee strike (melee hit and crit) for 50% of (normalized weapon damage + 97 to 121 + 42.9% of spell damage) as Holy, +20% with **Sacred Arbiter**. The percent scales the flat part and the spell damage share too, as in Forever's game files.
 - **Judgement of Command** on cooldown (10 sec, 8 with **Improved Judgement** 2/2): 194 to 211 Holy + 42.9% of spell damage, on the **melee** table (melee hit and crit, never dodged or parried). The normal damage, not the "if stunned" one, since you rarely fight stunned targets.
 - **Hammer of Wrath** on cooldown (6 sec) in the execute phase: 489 to 538 Holy + 42.9% of spell damage, ranged table (your hit and crit), counted as instant (Champion of the Light 5/5). Only from **level 44**, when Forever teaches it, and only if it is in your spellbook.
 - **Spell numbers are read from your own spell tooltips**: Hammer of Wrath's damage and cooldown, Holy Strike's weapon %, bonus damage and cooldown, the Judgement of Command damage from Seal of Command, and Seal of Righteousness's per-hit damage (English and French clients). This follows your rank and any Forever change. If none of the spells can be found (another client language, or no spell API), the built-in numbers below are used.
 - **Vengeance**: +1% damage per rank per stack, 5 stacks, 30 sec. Every non-periodic hit above can crit and refresh it. The average stack count is solved exactly from your crit chance and hit rate, so crit is worth a lot at low crit and little once the buff never drops.
 - **Champion of the Light**: 12% of Intellect per rank as spell damage, so Intellect picks up spell damage's value.
-- Strength = 2 AP, 20 Agility = 1% crit, 54 Intellect = 1% spell crit.
-- **The build** (`/fgs build`): **Divine Strength** (+2% Strength per rank) and **Divine Intellect** (+2% Intellect per rank) make the Strength and Intellect on an item worth 10% more at 5/5. **Improved Seals** (+3% per rank) raises Seal of Command, Seal of Righteousness and Judgement damage. **Precision** (+1% hit per rank) is already in your sheet's hit, so it only moves you closer to the cap. **Conviction** (+2% crit per rank) is in your sheet's crit as well. **Improved Judgement** (−1 sec Judgement cooldown per rank) sets how often you judge. **Two-Handed Weapon Specialization** (+2% Physical and Holy damage per rank) raises everything the model counts. **Holy Conduit** (mana) changes no DPS. Ranks follow WoWSims Forever's Unsealed Wrath preset (`050050002-503-05233011201301351`). Your sheet already includes the % talents on what you wear; the model applies them to what an item adds.
+- Strength = 2 AP, 19.76 Agility = 1% crit, 59.9 Intellect = 1% spell crit, 1 Intellect = 15 mana. Blessing of Kings multiplies every primary stat by 1.1 on top of Divine Strength and Divine Intellect.
+- **The build** (`/fgs build`): **Divine Strength** (+2% Strength per rank) and **Divine Intellect** (+2% Intellect per rank) make the Strength and Intellect on an item worth 10% more at 5/5. **Improved Seals** (+3% per rank) raises Seal of Command, Seal of Righteousness and Judgement damage. **Precision** (+1% hit per rank) is already in your sheet's hit, so it only moves you closer to the cap. **Conviction** (+2% crit per rank) is in your sheet's crit as well. **Improved Judgement** (−1 sec Judgement cooldown per rank) sets how often you judge. **Two-Handed Weapon Specialization** (+2% Physical and Holy damage per rank) raises everything the model counts. **Benediction**, **Holy Conduit** and **Sanctified Judgement** cut mana costs, so you run dry later. Ranks follow WoWSims Forever's Unsealed Wrath preset (`050050002-503-05233011201301351`). Your sheet already includes the % talents on what you wear; the model applies them to what an item adds.
 - Always computed as a **level 60** against a mob of the same level (or the gap you set with `/fgs set target`), whatever your character's level. A same-level fight has the same attack table at any level, so the weights still fit a levelling character.
 
-Built-in spell values (`Model.CONST`, used only when the tooltips can't be read) are vanilla level-60 or pre-launch guide numbers. If a client's tooltip numbers already include your spell damage, spell damage would be counted twice: compare `/fgs spells` with a tooltip seen without gear. Talent values come from the guides (they disagree on some rank counts): change them with `/fgs set` if your tooltips differ. Forever reworked talents and some spells, so check `/fgs status` against your logs and adjust there. Not modelled: mana (running out of it), on-use and proc effects, set bonuses, % stat buffs such as Blessing of Kings.
+Built-in spell values (`Model.CONST`, used only when the tooltips can't be read) are vanilla level-60 or pre-launch guide numbers. If a client's tooltip numbers already include your spell damage, spell damage would be counted twice: compare `/fgs spells` with a tooltip seen without gear. Talent values come from the guides (they disagree on some rank counts): change them with `/fgs set` if your tooltips differ. Forever reworked talents and some spells, so check `/fgs status` against your logs and adjust there. Not modelled: on-use and proc effects (Crusader, Destiny...), set bonuses, consumables, Consecration on more than one enemy.
+
+Checked against WoWSims Forever (its BiS gear and APL, 120 sec fight): own buffs, our model 382 DPS vs the simulator's 364; raid buffs, 713 vs 761. White, Holy Strike, Hammer of Wrath and Consecration are within 10%; Seal of Command and Judgement within about 25%; Seal of Righteousness comes out low (17 vs 29 and 26 vs 39), so weights lean slightly away from it.
 
 ### Effective health
 
