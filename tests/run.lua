@@ -193,6 +193,15 @@ test("parser: caster, weapon and defense lines", function()
     eq(s.spcrit, 1); eq(s.heal, 22); eq(s.def, 7); eq(s.wskill, 5); eq(s.rap, 24); eq(s.ap, nil)
 end)
 
+test("parser: expertise (Soulforge) is not dodge", function()
+    local s = NS.Parser.Parse({
+        "Soulforge Spaulders", "+10 Strength", "+11 Stamina", "+11 Intellect",
+        "Equip: Reduces chance to be Dodged or Parried by 1.0%.",
+        "Equip: Increases your chance to dodge an attack by 1%.",
+    })
+    near(s.exp, 1); near(s.dodge, 1); eq(s.str, 10)
+end)
+
 ---------------------------------------------------------------- data
 test("parser: weapon speed from the right-hand text", function()
     local s = NS.Parser.Parse({ "Axe", "Two-Hand  Axe", "Speed 3.80", "(60.5 damage per second)" })
@@ -258,7 +267,7 @@ test("model: Vengeance takes a fractional number of hits (no rounding bumps)", f
     assert(a < b and b < c, "smooth in the number of hits")
     -- hit weight below the cap: goes down a little with every % (fewer misses left), never jumps
     local prev
-    for h = 0, 8, 0.5 do   -- (weights are measured with +1%: stop before the 9% cap)
+    for h = 0, 7, 0.5 do   -- (weights are measured with +1%: stop before the 8% cap)
         local w = M.Weights(state({ hit = h })).hit
         if prev then assert(w <= prev + 1e-6 and w > prev * 0.97, "hit " .. h .. ": " .. prev .. " -> " .. w) end
         prev = w
@@ -273,6 +282,11 @@ test("model: hit is worth nothing past the cap", function()
     near(sh.spellhit, 0)
 end)
 
+test("model: expertise takes dodge off, worth nothing past 6.5% vs +3", function()
+    assert(M.Weights(state({ exp = 0 })).exp > 50)
+    near(M.Weights(state({ exp = 6.5 })).exp, 0)
+end)
+
 test("model: crit loses value as Vengeance saturates; no Vengeance, flatter", function()
     local lo, hi = M.Weights(state({ crit = 10 })).crit, M.Weights(state({ crit = 30 })).crit
     assert(lo > hi * 1.5, lo .. " vs " .. hi)
@@ -285,7 +299,7 @@ test("model: Champion of the Light turns Intellect into spell damage", function(
     local s0 = state(); s0.talents = { vengeance = 3, champion = 0, sacredArbiter = 1, holyStrike = 1 }
     local w0 = M.Weights(s0)
     assert(math.abs((w5.int - w0.int) - 0.6 * w5.spdmg) < 0.01, "60% of Int as spell damage")
-    near(w5.str, 10, "1 Str = 2 AP = 10 pts"); near(w5.ap, 5); near(w5.wdps, 70, "1 weapon DPS = 14 AP")
+    near(w5.str, 10, "1 Str = 2 AP = 10 pts"); near(w5.ap, 5); assert(math.abs(w5.wdps - 70) < 3, "1 weapon DPS ~ 14 AP (Holy Strike is normalized)")
 end)
 
 test("model: Holy Strike on cooldown, Sacred Arbiter +20%", function()
@@ -313,13 +327,13 @@ test("model: Hammer of Wrath only from level 44 and when known", function()
     eq(c.how, 0, "not in the spellbook")
     st.spells = { how = { known = true, base = 332, cd = 6 } }
     local _, d = M.Dps(st)
-    near(d.how, a.how * (332 + 0.429 * st.sp) / (370 + 0.429 * st.sp), "tooltip damage used")
+    near(d.how, a.how * (332 + 0.429 * st.sp) / (513.5 + 0.429 * st.sp), "tooltip damage used")
 end)
 
 test("model: spell numbers from tooltips replace the constants", function()
     local st = state()
     local _, a = M.Dps(st)
-    st.spells = { soc = { base = 142 } }
+    st.spells = { soc = { base = 300 } }
     local _, b = M.Dps(st)
     assert(b.joc > a.joc)
     st.spells = { holyStrike = { known = true, weapon = 0.25, cd = 10 } }

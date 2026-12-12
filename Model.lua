@@ -34,23 +34,31 @@ Model.CONST = {
     improvedSealsPerRank = 0.03,   -- Improved Seals: +3% Seal and Judgement damage per rank
     vengeanceDuration = 30,
     socPPM = 7, socWeapon = 0.7, socCoef = 0.2,
-    -- Judgement of Command, rank 5: 68.5 to 73.5 Holy damage (double only on a
-    -- stunned target, which bosses never are).
-    jocBase = 71, jocCoef = 0.429,
-    -- Holy Strike (baseline, rank 8): instant melee strike, Holy damage =
-    -- 50% weapon damage + 0.429 x spell damage. Sacred Arbiter: +20%.
-    holyStrikeWeapon = 0.5, holyStrikeBase = 0, holyStrikeCoef = 0.429, holyStrikeCD = 10,
+    -- Numbers below are Forever's, from the game files as WoWSims Forever
+    -- reads them.
+    -- Judgement of Command, rank 5: 194 to 211 Holy damage (double only on a
+    -- stunned target, which bosses never are), +42.9% of spell damage. It
+    -- rolls on the melee table (melee hit and crit, never dodged or parried).
+    jocBase = 202.5, jocCoef = 0.429,
+    -- Holy Strike (rank 8): 50% of (normalized weapon damage + 97 to 121 +
+    -- 42.9% of spell damage): the percent scales the flat part and the spell
+    -- damage too. Normalized: a two-hander counts as a 3.3 speed weapon.
+    -- Melee hit and crit. Sacred Arbiter: +20%.
+    holyStrikeWeapon = 0.5, holyStrikeBase = 109, holyStrikeCoef = 0.429, holyStrikeCD = 10,
+    normalizedSpeed = 3.3,
     sacredArbiterBonus = 0.2,
     -- Unsealed Wrath (Ret capstone): each landed hit with a seal stores a copy
     -- (max 3, 15 sec); the first landed hit with another seal releases them,
     -- each with the seal's normal proc chance.
     uwMaxStacks = 3,
     -- Seal of Righteousness, Holy damage added to that one swing (rough
-    -- default; read from its tooltip when possible). Does not crit.
-    sorBase = 60, sorCoef = 0.1,
+    -- default; read from its tooltip when possible), +12% of spell damage
+    -- with a two-hander. Does not crit.
+    sorBase = 60, sorCoef = 0.12,
     -- Hammer of Wrath: learned at 44 in Forever (ranks at 44 / 52 / 60), 6 sec
     -- cooldown, 1 sec cast (instant with Champion of the Light 5/5).
-    howBase = 370, howCoef = 0.429, howCD = 6, howLevel = 44,
+    -- 489 to 538 Holy damage +42.9% of spell damage, ranged hit and crit.
+    howBase = 513.5, howCoef = 0.429, howCD = 6, howLevel = 44,
 }
 local K = Model.CONST
 
@@ -105,11 +113,12 @@ function Model.Dps(st)
 
     -- Melee attack table (vanilla rules).
     local d = math.max(0, target * 5 - skill)
-    -- 8% vs a level 63 boss, +1% because the first 1% of hit is ignored
-    -- there: the usual "9% hit cap".
-    local miss = 5 + d * (d > 10 and 0.2 or 0.1) + (d > 10 and 1 or 0)
+    -- 8% vs a level 63 boss: Forever's hit cap is 8% (no hidden extra 1%).
+    local miss = 5 + d * (d > 10 and 0.2 or 0.1)
     miss = math.max(0, miss - (st.hit or 0)) / 100
-    local dodge = math.max(0, 5 + d * 0.1) / 100
+    -- Expertise ("chance to be Dodged or Parried" -x%) takes dodge off; we
+    -- attack from behind, so parry never shows up.
+    local dodge = math.max(0, 5 + d * 0.1 - (st.exp or 0)) / 100
     local glance = clamp(10 + (target * 5 - math.min(skill, level * 5)) * 2, 0, 60) / 100
     if target < level then glance = 0 end
     local glanceLow = clamp(1.3 - 0.05 * d, 0.01, 0.91)
@@ -152,20 +161,25 @@ function Model.Dps(st)
     local soc = socPerSec * (val("soc", "weapon", K.socWeapon) * swing + K.socCoef * sp) * (landed + specialCrit) * seals
     local sor = sorPerSec * (val("sor", "base", K.sorBase) + K.sorCoef * sp) * seals
 
-    -- Spells: spell hit table, Judgement and Hammer of Wrath crit with melee crit (x2).
+    -- Spell hit table: kept for spells that use it (none of the rotation's
+    -- damage does in Forever: Judgement is melee, Hammer of Wrath ranged).
     local spellMissBase = ({ [0] = 4, 5, 6, 17 })[clamp(target - level, 0, 3)]
         + math.max(0, target - level - 3) * 11
     local sHit = 1 - math.max(1, spellMissBase - (st.spellhit or 0)) / 100
     local spcrit = math.max(0, st.spcrit or 0) / 100
     local judge = math.max(1, f.judge or 9)
-    local joc = (val("soc", "base", K.jocBase) + K.jocCoef * sp) * sHit * (1 + crit) / judge * seals
+    -- Judgement of Command: melee table, never dodged (no active defense).
+    local jHit = 1 - miss
+    local joc = (val("soc", "base", K.jocBase) + K.jocCoef * sp) * jHit * (1 + crit) / judge * seals
     -- Holy Strike: a melee special (miss/dodge, melee crit x2), on cooldown.
+    -- Weapon percent x (normalized weapon damage + flat + spell damage share).
     local useHS = (t.holyStrike or 1) > 0 and known("holyStrike")
     local hsCD = math.max(1, val("holyStrike", "cd", K.holyStrikeCD))
     local hs = 0
     if useHS then
-        hs = (val("holyStrike", "weapon", K.holyStrikeWeapon) * swing + val("holyStrike", "base", K.holyStrikeBase)
-            + K.holyStrikeCoef * sp)
+        local normSwing = (st.wdps or 0) * speed + (st.ap or 0) / 14 * K.normalizedSpeed
+        hs = val("holyStrike", "weapon", K.holyStrikeWeapon)
+            * (normSwing + val("holyStrike", "base", K.holyStrikeBase) + K.holyStrikeCoef * sp)
             * (1 + (t.sacredArbiter or 0) * K.sacredArbiterBonus)
             * (landed + specialCrit) / hsCD
     end
@@ -181,7 +195,7 @@ function Model.Dps(st)
         { dur / speed, whiteCrit },
         { dur * socPerSec, specialCrit },
         { dur * sorPerSec, 0 },
-        { dur / judge, sHit * crit },
+        { dur / judge, jHit * crit },
         { useHS and dur / hsCD or 0, specialCrit },
         { exec * dur / howCD, (1 - miss) * crit },
     }
@@ -199,7 +213,7 @@ end
 
 -- Stats the model understands, and the step used to measure each one.
 Model.STEP = {
-    str = 10, agi = 10, int = 10, ap = 10, crit = 1, hit = 1, wskill = 1, wdps = 1,
+    str = 10, agi = 10, int = 10, ap = 10, crit = 1, hit = 1, exp = 1, wskill = 1, wdps = 1,
     spdmg = 10, spboth = 10, spcrit = 1, spellhit = 1,
 }
 
@@ -218,6 +232,7 @@ function Model.Apply(st, d, sign)
     n.ap = (st.ap or 0) + g("ap") + str * K.apPerStr
     n.crit = (st.crit or 0) + g("crit") + g("agi") / K.agiPerCrit
     n.hit = (st.hit or 0) + g("hit")
+    n.exp = (st.exp or 0) + g("exp")
     n.wskill = (st.wskill or 300) + g("wskill")
     n.wdps = (st.wdps or 0) + g("wdps")
     n.sp = (st.sp or 0) + g("spdmg") + g("spboth") + int * champ

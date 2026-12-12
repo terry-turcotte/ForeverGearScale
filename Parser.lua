@@ -92,6 +92,8 @@ function Parser.Parse(lines)
                         local p = percent(l)
                         if has(l, "crit") then id = spell and "spcrit" or "crit"
                         elseif has(l, "hit", "toucher") then id = spell and "spellhit" or "hit"
+                        -- "Reduces chance to be Dodged or Parried by 1%": expertise, not avoidance
+                        elseif has(l, "dodged", "esquivé") then id = "exp"
                         elseif has(l, "dodge", "esquiv") then id = "dodge"
                         elseif has(l, "parry", "parer") then id = "parry"
                         elseif has(l, "block", "bloquer") then id = "block"

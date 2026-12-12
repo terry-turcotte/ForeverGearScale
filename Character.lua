@@ -109,6 +109,16 @@ function Character.Read(fight, overrides)
     local defBase, defMod = call(UnitDefense, "player")
     set("defense", defBase and (num(defBase) or 0) + (num(defMod) or 0))
 
+    -- Expertise: the character sheet has no field for it, so add up what the
+    -- worn items state.
+    local exp = 0
+    for slot = 1, 19 do
+        local link = call(GetInventoryItemLink, "player", slot)
+        local s = link and NS.ItemStats.Get(link)
+        exp = exp + (s and s.exp or 0)
+    end
+    st.exp = exp
+
     local wdps, wspeed = mainHand()
     if not wdps then
         -- No readable weapon: back out weapon DPS from the damage on the sheet.
