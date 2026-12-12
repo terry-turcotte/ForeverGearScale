@@ -70,11 +70,17 @@ end
 ---------------------------------------------------------------- stats
 
 -- Main hand weapon DPS and speed from its tooltip (enchant stripped).
+-- Also returns the weapon procs the model knows: the weapon's own and its
+-- enchant's (enchants stay when you compare weapons, as the tooltip ignores them).
 local function mainHand()
     local link = call(GetInventoryItemLink, "player", 16)
     if not link then return nil end
     local stats = NS.ItemStats.Get(link)
-    return stats and stats.wdps, stats and stats.speed
+    local procs = {}
+    local id, ench = NS.ItemStats.ItemID(link), NS.ItemStats.EnchantID(link)
+    if id and NS.PROCS["proc" .. id] then procs["proc" .. id] = 1 end
+    if ench and NS.PROCS["ench" .. ench] then procs["ench" .. ench] = 1 end
+    return stats and stats.wdps, stats and stats.speed, procs
 end
 
 -- Reads every number the model needs. Returns state, list of estimated fields.
@@ -140,7 +146,9 @@ function Character.Read(fight, overrides)
     end
     st.exp = exp
 
-    local wdps, wspeed = mainHand()
+    local wdps, wspeed, procs = mainHand()
+    st.procs = procs or {}
+    st.wspeed = wspeed
     if not wdps then
         -- No readable weapon: back out weapon DPS from the damage on the sheet.
         local lo, hi = call(UnitDamage, "player")

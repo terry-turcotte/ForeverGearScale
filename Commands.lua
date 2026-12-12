@@ -82,6 +82,11 @@ function handlers.status()
         print(string.format("  %s: %d mana, %.1f mana/sec · cast share: seals %d%% · Consecration %d%% · Hammer %d%% · target armor %d",
             sc.label, math.floor(sc.state.mana or 0), sc.state.regen or 0, math.floor((a.seals or 1) * 100 + 0.5),
             math.floor((a.cons or 0) * 100 + 0.5), math.floor((a.how or 0) * 100 + 0.5), sc.state.targetArmor or 0))
+        local procs = {}
+        for _, x in ipairs(sc.parts.procs or {}) do
+            procs[#procs + 1] = string.format("%s %d%% up", x.name, math.floor(x.uptime * 100 + 0.5))
+        end
+        if #procs > 0 then print("    weapon procs: " .. table.concat(procs, " · ")) end
     end
     print(string.format("  AP %d · crit %.2f%% · hit %.1f%% · weapon skill %d · weapon %.1f DPS, %.2f speed",
         st.ap, st.crit, st.hit, st.wskill, st.wdps, st.speed))

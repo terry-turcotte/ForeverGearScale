@@ -757,5 +757,73 @@ test("tooltip: shopping tooltips and disabled addon are skipped", function()
     NS.Commands.Run("on")
 end)
 
+---------------------------------------------------------------- weapon procs
+test("model: proc uptime over a fight from the pull", function()
+    eq(M.ProcUptime(0, 12, 120), 0)
+    -- a long fight tends to 1 - e^(-rate x duration)
+    near(M.ProcUptime(0.05, 12, 1e9), 1 - math.exp(-0.6))
+    -- shorter fight: the first seconds before the first proc weigh more
+    assert(M.ProcUptime(0.05, 12, 120) < 1 - math.exp(-0.6))
+    -- Monte Carlo cross-check, 1 sec steps
+    math.randomseed(3)
+    local up, N = 0, 4000
+    for _ = 1, N do
+        local left = 0
+        for _ = 1, 120 do
+            if math.random() < 0.05 then left = 12 end
+            if left > 0 then up = up + 1; left = left - 1 end
+        end
+    end
+    assert(math.abs(up / N / 120 - M.ProcUptime(0.05, 12, 120)) < 0.02, up / N / 120)
+end)
+
+test("model: Destiny and Crusader, at the simulator's uptimes", function()
+    local st = state({ speed = 3.6, wspeed = 3.6 })
+    local d0 = M.Dps(st)
+    st.procs = { proc647 = 1, ench1900 = 1 }
+    local d1, b = M.Dps(st)
+    assert(d1 > d0 * 1.05, d0 .. " -> " .. d1)
+    eq(#b.procs, 2)
+    for _, p in ipairs(b.procs) do assert(p.uptime > 0.3 and p.uptime < 0.6, p.name .. " " .. p.uptime) end
+    near(b.procStats.str, 200 * b.procs[2].uptime + 100 * b.procs[1].uptime)
+    -- swapping Destiny for the same weapon without its proc loses it
+    local destiny = { wdps = 54, speed = 3.6, str = 10, proc647 = 1 }
+    local plain = { wdps = 54, speed = 3.6, str = 10 }
+    local pts, gain = M.Delta(st, destiny, plain)
+    assert(gain < 0 and pts < -100, "the proc is worth " .. -pts .. " pts")
+    near(M.Delta(st, plain, plain), 0)
+    -- Kings makes the proc's Strength worth 10% more
+    local list = { { kings = 0.1 } }
+    local k = M.AddBuffs(st, list)
+    local _, bk = M.Dps(k)
+    assert(math.abs(bk.procStats.str - b.procStats.str) < 20, "same uptime, roughly")
+    eq(k.statMult, 1.1)
+end)
+
+test("profile + tooltip: the weapon's proc is read and scored", function()
+    local destiny = item(647, "INVTYPE_2HWEAPON", { "Destiny", "Two-Hand  Sword", "155 - 233 Damage", "Speed 3.60",
+        "(53.9 damage per second)", "+10 Strength", "Chance on hit: Increases Strength by 200 for 12 sec." })
+    local st, miss = NS.ItemStats.Get(destiny)
+    eq(st.proc647, 1); eq(#miss, 0, "a known proc isn't listed as not scored")
+    local twin = item(648, "INVTYPE_2HWEAPON", { "Plain Sword", "Two-Hand  Sword", "155 - 233 Damage", "Speed 3.60",
+        "(53.9 damage per second)", "+10 Strength", "Chance on hit: Something we don't know." })
+    local _, miss2 = NS.ItemStats.Get(twin)
+    eq(#miss2, 1)
+    -- wearing a plain sword with Crusader: the enchant's proc stays with you
+    local oldMH, oldOH = EQUIPPED[16], EQUIPPED[17]
+    EQUIPPED[16] = (twin:gsub("item:648::", "item:648:1900:")); EQUIPPED[17] = nil
+    ITEMS[EQUIPPED[16]] = ITEMS[twin]
+    NS.Profile.Invalidate()
+    local p = NS.Profile.Get()
+    eq(p.state.procs.ench1900, 1); eq(p.state.procs.proc647, nil)
+    assert(#p.parts.procs == 1 and p.parts.procs[1].name == "Crusader")
+    -- hovering Destiny: an upgrade over the same sword without the proc, on both rows
+    local out = hover(destiny)
+    local _, n = out:gsub("buffs|r[^\n]* || %+%d+%.%d%%", "")
+    eq(n, 2, "both rows gain:\n" .. out)
+    EQUIPPED[16], EQUIPPED[17] = oldMH, oldOH
+    NS.Profile.Invalidate()
+end)
+
 print_real(string.format("%d passed, %d failed", passed, failed))
 os.exit(failed == 0 and 0 or 1)

@@ -208,7 +208,7 @@ end
 -- Scenario fields (see Profile): st.jotc (Judgement of the Crusader, Holy
 -- damage taken), st.windfuryAP (Windfury Totem up), st.jowMana (Judgement of
 -- Wisdom up), st.targetArmor (the target's armor after debuffs).
-function Model.Dps(st)
+local function dpsCore(st)
     local f = st.fight or Model.DEFAULT_FIGHT
     local t = st.talents or {}
     local level = st.level or 60
@@ -372,7 +372,45 @@ function Model.Dps(st)
         white = white, windfury = wf, soc = soc, sor = sor, joc = joc, holyStrike = hs, how = how,
         consecration = cons, vengeance = veng, stacks = stacks, miss = miss, spellMiss = 1 - sHit,
         shares = a, mult = (1 + veng) * twoHand,
+        -- landed melee hits per second that can trigger a weapon proc
+        procHits = landed / speed + wfPerSec * landed + (useHS and landed / hsCD * a.hs or 0)
+            + jHit / judge * a.judge + socPerSec * landed + 2 * sorPerSec * a.seals * landed,
     }
+end
+
+-- Average uptime of a proc over a fight of T sec from the pull, when it
+-- triggers `rate` times a second on average and lasts `dur` (a new proc
+-- refreshes it).
+function Model.ProcUptime(rate, dur, T)
+    if rate <= 0 or dur <= 0 or T <= 0 then return 0 end
+    local e = math.exp(-rate * math.min(dur, T))
+    local down = (1 - e) / rate + math.max(0, T - dur) * e
+    return 1 - down / T
+end
+
+-- DPS with the weapon procs in st.procs counted at their average uptime:
+-- the hit rate comes from a first pass, then their average stats are added.
+function Model.Dps(st)
+    if not st.procs or not next(st.procs) or not NS.PROCS then return dpsCore(st) end
+    local _, b0 = dpsCore(st)
+    local f = st.fight or Model.DEFAULT_FIGHT
+    local T = f.length or K.fightLength
+    local wspeed = (st.wspeed and st.wspeed > 0) and st.wspeed or st.speed or 3.6
+    local avg, list = {}, {}
+    for key, count in pairs(st.procs) do
+        local p = NS.PROCS[key]
+        if p and count > 0 then
+            local up = Model.ProcUptime(b0.procHits * p.ppm * wspeed / 60, p.dur, T)
+            up = 1 - (1 - up) ^ count   -- two of the same: either one up
+            list[#list + 1] = { key = key, name = p.name, uptime = up }
+            for stat, v in pairs(p.stats) do avg[stat] = (avg[stat] or 0) + v * up end
+        end
+    end
+    local n = Model.Apply(st, avg)
+    local d, b = dpsCore(n)
+    table.sort(list, function(x, y) return x.key < y.key end)
+    b.procs, b.procStats = list, avg
+    return d, b
 end
 
 -- Stats the model understands, and the step used to measure each one.
@@ -391,10 +429,13 @@ function Model.Apply(st, d, sign)
     local champ = (t.champion or 0) * K.championPerRank
     -- % talents scale the Strength and Intellect an item adds (your sheet
     -- already has them on what you wear).
-    local str = g("str") * (1 + (t.divineStrength or 0) * K.divineStrengthPerRank)
-    local int = g("int") * (1 + (t.divineIntellect or 0) * K.divineIntellectPerRank)
+    -- Blessing of Kings (statMult, set by AddBuffs) multiplies them all.
+    local km = st.statMult or 1
+    local str = g("str") * (1 + (t.divineStrength or 0) * K.divineStrengthPerRank) * km
+    local int = g("int") * (1 + (t.divineIntellect or 0) * K.divineIntellectPerRank) * km
+    local agi = g("agi") * km
     n.ap = (st.ap or 0) + g("ap") + str * K.apPerStr
-    n.crit = (st.crit or 0) + g("crit") + g("agi") / K.agiPerCrit
+    n.crit = (st.crit or 0) + g("crit") + agi / K.agiPerCrit
     n.hit = (st.hit or 0) + g("hit")
     n.exp = (st.exp or 0) + g("exp")
     n.wskill = (st.wskill or 300) + g("wskill")
@@ -404,10 +445,20 @@ function Model.Apply(st, d, sign)
     n.spellhit = (st.spellhit or 0) + g("spellhit")
     -- Primary totals (after talents), mana and in-combat regen.
     n.str = (st.str or 0) + str
-    n.agi = (st.agi or 0) + g("agi")
+    n.agi = (st.agi or 0) + agi
     n.int = (st.int or 0) + int
-    n.spi = (st.spi or 0) + g("spi")
-    n.sta = (st.sta or 0) + g("sta")
+    n.spi = (st.spi or 0) + g("spi") * km
+    n.sta = (st.sta or 0) + g("sta") * km
+    -- Weapon procs ("proc647", "ench1900"): counts, added or taken away.
+    for k, v in pairs(d) do
+        if NS.PROCS and NS.PROCS[k] then
+            if n.procs == st.procs then
+                n.procs = {}
+                for pk, pv in pairs(st.procs or {}) do n.procs[pk] = pv end
+            end
+            n.procs[k] = math.max(0, (n.procs[k] or 0) + v * sign)
+        end
+    end
     n.mana = (st.mana or 0) + int * K.manaPerInt + g("mana")
     n.regen = (st.regen or 0) + g("mp5") / 5
     return n
@@ -417,11 +468,13 @@ end
 -- Divine Strength / Intellect, so the raw amount Apply gets is divided by them.
 local function scalePrimaries(st, pct)
     local t = st.talents or {}
-    local ds = 1 + (t.divineStrength or 0) * K.divineStrengthPerRank
-    local di = 1 + (t.divineIntellect or 0) * K.divineIntellectPerRank
+    -- Apply multiplies what it gets by these; we hand it totals, so divide.
+    local km = st.statMult or 1
+    local ds = (1 + (t.divineStrength or 0) * K.divineStrengthPerRank) * km
+    local di = (1 + (t.divineIntellect or 0) * K.divineIntellectPerRank) * km
     return Model.Apply(st, {
         str = (st.str or 0) * pct / ds, int = (st.int or 0) * pct / di,
-        agi = (st.agi or 0) * pct, spi = (st.spi or 0) * pct, sta = (st.sta or 0) * pct,
+        agi = (st.agi or 0) * pct / km, spi = (st.spi or 0) * pct / km, sta = (st.sta or 0) * pct / km,
     })
 end
 
@@ -435,14 +488,20 @@ function Model.AddBuffs(st, list)
         for k, v in pairs(b) do if k == "kings" then kings = kings + v else d[k] = v end end
         st = Model.Apply(st, d)
     end
-    if kings > 0 then st = scalePrimaries(st, kings) end
+    if kings > 0 then
+        st = scalePrimaries(st, kings)
+        st.statMult = (st.statMult or 1) * (1 + kings)
+    end
     return st
 end
 
 function Model.RemoveBuffs(st, list)
     local kings = 0
     for _, b in ipairs(list or {}) do kings = kings + (b.kings or 0) end
-    if kings > 0 then st = scalePrimaries(st, 1 / (1 + kings) - 1) end
+    if kings > 0 then
+        st = scalePrimaries(st, 1 / (1 + kings) - 1)
+        st.statMult = 1   -- the other buffs came on before Kings
+    end
     for _, b in ipairs(list or {}) do
         local d = {}
         for k, v in pairs(b) do if k ~= "kings" then d[k] = v end end
@@ -485,9 +544,15 @@ function Model.Delta(st, equipped, candidate, skip)
             d[id] = (candidate[id] or 0) - (equipped[id] or 0)
         end
     end
+    -- Weapon procs leave with the old weapon and come with the new one.
+    for _, side in ipairs({ equipped, candidate }) do
+        for k in pairs(side) do
+            if NS.PROCS and NS.PROCS[k] then d[k] = (candidate[k] or 0) - (equipped[k] or 0) end
+        end
+    end
     local n = Model.Apply(st, d)
     -- Weapon swap: the new weapon's speed replaces the old one.
-    if candidate.speed and candidate.speed > 0 then n.speed = candidate.speed end
+    if candidate.speed and candidate.speed > 0 then n.speed, n.wspeed = candidate.speed, candidate.speed end
     local gain = Model.Dps(n) - base
     return 5 * gain / ap, gain, base
 end
