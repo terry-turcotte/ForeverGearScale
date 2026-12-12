@@ -1,8 +1,8 @@
 -- Data/Procs.lua
 -- "Chance on hit" stat procs the model counts, at their average uptime over
 -- the fight. Taken from WoWSims Forever's item database (every melee stat
--- proc it has). Keys: "proc<itemID>" for a weapon, "ench<enchantID>" for an
--- enchant.
+-- proc it has). Keys: "proc<itemID>". Enchants are not counted (neither
+-- their stats nor their procs, such as Crusader).
 --   stats: what the buff gives, dur: seconds, ppm: procs per minute (the
 --   chance per hit is ppm x weapon speed / 60).
 -- A weapon proc triggers on your melee hits with that weapon: white swings,
@@ -19,5 +19,4 @@ NS.PROCS = {
     proc11817 = { name = "Lord General's Sword", stats = { ap = 84 }, dur = 10, ppm = 2 },
     proc13246 = { name = "Argent Avenger", stats = { ap = 100 }, dur = 10, ppm = 1.05 },
     proc278661 = { name = "Hexcalibur", stats = { spdmg = 50 }, dur = 10, ppm = 1.95 },
-    ench1900 = { name = "Crusader", stats = { str = 100 }, dur = 15, ppm = 1 },
 }

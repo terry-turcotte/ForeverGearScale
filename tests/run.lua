@@ -777,15 +777,15 @@ test("model: proc uptime over a fight from the pull", function()
     assert(math.abs(up / N / 120 - M.ProcUptime(0.05, 12, 120)) < 0.02, up / N / 120)
 end)
 
-test("model: Destiny and Crusader, at the simulator's uptimes", function()
+test("model: Destiny, at the simulator's uptime", function()
     local st = state({ speed = 3.6, wspeed = 3.6 })
     local d0 = M.Dps(st)
-    st.procs = { proc647 = 1, ench1900 = 1 }
+    st.procs = { proc647 = 1 }
     local d1, b = M.Dps(st)
-    assert(d1 > d0 * 1.05, d0 .. " -> " .. d1)
-    eq(#b.procs, 2)
-    for _, p in ipairs(b.procs) do assert(p.uptime > 0.3 and p.uptime < 0.6, p.name .. " " .. p.uptime) end
-    near(b.procStats.str, 200 * b.procs[2].uptime + 100 * b.procs[1].uptime)
+    assert(d1 > d0 * 1.03, d0 .. " -> " .. d1)
+    eq(#b.procs, 1)
+    assert(b.procs[1].uptime > 0.3 and b.procs[1].uptime < 0.6, b.procs[1].uptime)
+    near(b.procStats.str, 200 * b.procs[1].uptime)
     -- swapping Destiny for the same weapon without its proc loses it
     local destiny = { wdps = 54, speed = 3.6, str = 10, proc647 = 1 }
     local plain = { wdps = 54, speed = 3.6, str = 10 }
@@ -809,14 +809,14 @@ test("profile + tooltip: the weapon's proc is read and scored", function()
         "(53.9 damage per second)", "+10 Strength", "Chance on hit: Something we don't know." })
     local _, miss2 = NS.ItemStats.Get(twin)
     eq(#miss2, 1)
-    -- wearing a plain sword with Crusader: the enchant's proc stays with you
+    -- wearing a plain sword with Crusader: enchants are not counted
     local oldMH, oldOH = EQUIPPED[16], EQUIPPED[17]
     EQUIPPED[16] = (twin:gsub("item:648::", "item:648:1900:")); EQUIPPED[17] = nil
     ITEMS[EQUIPPED[16]] = ITEMS[twin]
     NS.Profile.Invalidate()
     local p = NS.Profile.Get()
-    eq(p.state.procs.ench1900, 1); eq(p.state.procs.proc647, nil)
-    assert(#p.parts.procs == 1 and p.parts.procs[1].name == "Crusader")
+    eq(next(p.state.procs), nil, "no proc from the enchant")
+    eq(p.parts.procs, nil)
     -- hovering Destiny: an upgrade over the same sword without the proc, on both rows
     local out = hover(destiny)
     local _, n = out:gsub("buffs|r[^\n]* || %+%d+%.%d%%", "")

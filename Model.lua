@@ -449,7 +449,7 @@ function Model.Apply(st, d, sign)
     n.int = (st.int or 0) + int
     n.spi = (st.spi or 0) + g("spi") * km
     n.sta = (st.sta or 0) + g("sta") * km
-    -- Weapon procs ("proc647", "ench1900"): counts, added or taken away.
+    -- Weapon procs ("proc647"): counts, added or taken away.
     for k, v in pairs(d) do
         if NS.PROCS and NS.PROCS[k] then
             if n.procs == st.procs then

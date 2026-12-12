@@ -26,9 +26,6 @@ end
 function ItemStats.ItemID(link)
     return tonumber(link and link:match("item:(%-?%d+)"))
 end
-function ItemStats.EnchantID(link)
-    return tonumber(link and link:match("item:%-?%d+:(%d+)"))
-end
 
 -- Returns stats, misses — or nil when the item isn't in the client cache yet.
 function ItemStats.Get(link)
