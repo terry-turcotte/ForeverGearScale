@@ -26,9 +26,6 @@ Model.CONST = {
     apPerStr = 2,           -- paladins: 1 Strength = 2 Attack Power
     agiPerCrit = 20,        -- 20 Agility = 1% melee crit
     intPerSpellCrit = 54,   -- 54 Intellect = 1% spell crit
-    -- Judgement and Hammer of Wrath are Holy spells: they roll on the spell
-    -- table (spell hit, Holy spell crit) and a spell crit does x1.5.
-    spellCritMult = 1.5,
     championPerRank = 0.12, -- Champion of the Light: 12% of Intellect as spell damage per rank (60% at 5/5)
     vengeancePerRank = 1,   -- Vengeance: +1% damage per rank per stack (3% at 3/3)
     vengeanceStacks = 5,
@@ -155,15 +152,13 @@ function Model.Dps(st)
     local soc = socPerSec * (val("soc", "weapon", K.socWeapon) * swing + K.socCoef * sp) * (landed + specialCrit) * seals
     local sor = sorPerSec * (val("sor", "base", K.sorBase) + K.sorCoef * sp) * seals
 
-    -- Spells: Judgement and Hammer of Wrath roll on the spell table: spell
-    -- hit, Holy spell crit (Intellect adds to it), spell crit x1.5.
+    -- Spells: spell hit table, Judgement and Hammer of Wrath crit with melee crit (x2).
     local spellMissBase = ({ [0] = 4, 5, 6, 17 })[clamp(target - level, 0, 3)]
         + math.max(0, target - level - 3) * 11
     local sHit = 1 - math.max(1, spellMissBase - (st.spellhit or 0)) / 100
     local spcrit = math.max(0, st.spcrit or 0) / 100
     local judge = math.max(1, f.judge or 9)
-    local spellCritBonus = spcrit * (K.spellCritMult - 1)
-    local joc = (val("soc", "base", K.jocBase) + K.jocCoef * sp) * sHit * (1 + spellCritBonus) / judge * seals
+    local joc = (val("soc", "base", K.jocBase) + K.jocCoef * sp) * sHit * (1 + crit) / judge * seals
     -- Holy Strike: a melee special (miss/dodge, melee crit x2), on cooldown.
     local useHS = (t.holyStrike or 1) > 0 and known("holyStrike")
     local hsCD = math.max(1, val("holyStrike", "cd", K.holyStrikeCD))
@@ -178,7 +173,7 @@ function Model.Dps(st)
     local useHoW = known("how") and level >= K.howLevel
     local exec = useHoW and clamp(f.execute or 0, 0, 1) or 0
     local howCD = math.max(1, val("how", "cd", K.howCD))
-    local how = exec * (val("how", "base", K.howBase) + K.howCoef * sp) * sHit * (1 + spellCritBonus) / howCD
+    local how = exec * (val("how", "base", K.howBase) + K.howCoef * sp) * (1 - miss) * (1 + crit) / howCD
 
     -- Vengeance: every non-periodic hit above can crit and refresh the buff.
     local dur = K.vengeanceDuration
@@ -186,9 +181,9 @@ function Model.Dps(st)
         { dur / speed, whiteCrit },
         { dur * socPerSec, specialCrit },
         { dur * sorPerSec, 0 },
-        { dur / judge, sHit * spcrit },
+        { dur / judge, sHit * crit },
         { useHS and dur / hsCD or 0, specialCrit },
-        { exec * dur / howCD, sHit * spcrit },
+        { exec * dur / howCD, (1 - miss) * crit },
     }
     local n, pc = 0, 0
     for _, e in ipairs(events) do n, pc = n + e[1], pc + e[1] * e[2] end
