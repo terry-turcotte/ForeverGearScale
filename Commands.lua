@@ -156,7 +156,8 @@ end
 local FIGHT = { target = { 1, 83 }, judge = { 1, 60 }, execute = { 0, 1 }, uwstacks = { 1, 3 } }
 local TALENT = { vengeance = "vengeance", champion = "champion", arbiter = "sacredArbiter",
     unsealed = "unsealedWrath", divinestrength = "divineStrength", divineintellect = "divineIntellect",
-    improvedseals = "improvedSeals", precision = "precision", holyconduit = "holyConduit", sacredduty = "sacredDuty",
+    improvedseals = "improvedSeals", precision = "precision", holyconduit = "holyConduit",
+    improvedjudgement = "improvedJudgement", conviction = "conviction", twohandspec = "twoHandSpec",
     holystrike = "holyStrike" }
 
 function handlers.set(arg)

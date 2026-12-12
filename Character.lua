@@ -138,7 +138,7 @@ function Character.Read(fight, overrides)
 
     fight = fight or {}
     st.fight = {
-        judge = fight.judge or NS.Model.DEFAULT_FIGHT.judge,
+        judge = fight.judge,   -- nil: on cooldown (Improved Judgement)
         execute = fight.execute or NS.Model.DEFAULT_FIGHT.execute,
         uwStacks = fight.uwstacks or NS.Model.DEFAULT_FIGHT.uwStacks,
     }

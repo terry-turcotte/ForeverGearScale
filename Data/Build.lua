@@ -3,7 +3,8 @@
 -- reliably, so we don't read talents: we go by build. Change a rank in game
 -- with /fgs set <talent> <rank>, or here.
 --
--- Ranks are the usual ones for a 12/8/31 Seal of Command raid build. Effects
+-- Ranks are those of the 12/8/31 Unsealed Wrath build (WoWSims Forever's
+-- preset, talent string 050050002-503-05233011201301351). Effects
 -- come from the talent guides (vanilla values where Forever kept them); the
 -- per-rank numbers live in Model.CONST.
 
@@ -18,8 +19,10 @@ NS.BUILD = {
         improvedSeals = 5,   -- +3% Seal and Judgement damage per rank
         precision = 3,       -- +1% melee hit per rank (already on your character sheet)
         holyConduit = 2,     -- mana cost of Hammer of Wrath & co: no DPS effect (mana isn't modelled)
-        sacredDuty = 2,      -- defensive cooldowns: no DPS effect
         -- Retribution
+        improvedJudgement = 2, -- Judgement cooldown -1 sec per rank (10 -> 8 sec)
+        conviction = 3,      -- +2% crit per rank (already on your character sheet)
+        twoHandSpec = 3,     -- Two-Handed Weapon Specialization: +2% Physical and Holy damage per rank
         vengeance = 3,       -- +1% Physical and Holy damage per rank per stack, 5 stacks
         champion = 5,        -- Champion of the Light: 12% of Intellect as spell damage per rank
         sacredArbiter = 1,   -- Holy Strike +20%
@@ -29,7 +32,9 @@ NS.BUILD = {
     order = {
         { "divineStrength", "Divine Strength" }, { "divineIntellect", "Divine Intellect" },
         { "improvedSeals", "Improved Seals" }, { "precision", "Precision" },
-        { "holyConduit", "Holy Conduit" }, { "sacredDuty", "Sacred Duty" },
+        { "holyConduit", "Holy Conduit" },
+        { "improvedJudgement", "Improved Judgement" }, { "conviction", "Conviction" },
+        { "twoHandSpec", "Two-Handed Weapon Specialization" },
         { "vengeance", "Vengeance" }, { "champion", "Champion of the Light" },
         { "sacredArbiter", "Sacred Arbiter" }, { "unsealedWrath", "Unsealed Wrath" },
     },
@@ -40,7 +45,9 @@ NS.BUILD = {
         improvedSeals = "Seal of Command, Righteousness and Judgement damage +3%/rank",
         precision = "+1% hit/rank, already counted in your sheet's hit",
         holyConduit = "mana only: no DPS effect",
-        sacredDuty = "defensive cooldowns: no DPS effect",
+        improvedJudgement = "Judgement every 10 - 1/rank sec (unless you /fgs set judge)",
+        conviction = "+2% crit/rank, already counted in your sheet's crit",
+        twoHandSpec = "Physical and Holy damage +2%/rank (two-hander)",
         vengeance = "+1%/rank damage per stack (5 stacks, 30 sec)",
         champion = "12%/rank of Intellect as spell damage",
         sacredArbiter = "Holy Strike +20%",
@@ -48,7 +55,7 @@ NS.BUILD = {
     },
     maxRank = {
         divineStrength = 5, divineIntellect = 5, improvedSeals = 5, precision = 3, holyConduit = 3,
-        sacredDuty = 2, vengeance = 3, champion = 5, sacredArbiter = 1, unsealedWrath = 1,
+        improvedJudgement = 2, conviction = 3, twoHandSpec = 3, vengeance = 3, champion = 5, sacredArbiter = 1, unsealedWrath = 1,
     },
     level = 60,   -- the model always plays a level 60 vs a level 63 boss
 }

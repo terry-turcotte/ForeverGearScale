@@ -32,6 +32,8 @@ Model.CONST = {
     divineStrengthPerRank = 0.02,  -- Divine Strength: +2% Strength per rank
     divineIntellectPerRank = 0.02, -- Divine Intellect: +2% Intellect per rank
     improvedSealsPerRank = 0.03,   -- Improved Seals: +3% Seal and Judgement damage per rank
+    judgementCD = 10, improvedJudgementPerRank = 1, -- Improved Judgement: -1 sec per rank
+    twoHandSpecPerRank = 0.02,     -- Two-Handed Weapon Specialization: +2% Physical and Holy damage per rank
     vengeanceDuration = 30,
     socPPM = 7, socWeapon = 0.7, socCoef = 0.2,
     -- Numbers below are Forever's, from the game files as WoWSims Forever
@@ -51,10 +53,12 @@ Model.CONST = {
     -- (max 3, 15 sec); the first landed hit with another seal releases them,
     -- each with the seal's normal proc chance.
     uwMaxStacks = 3,
-    -- Seal of Righteousness, Holy damage added to that one swing (rough
-    -- default; read from its tooltip when possible), +12% of spell damage
-    -- with a two-hander. Does not crit.
-    sorBase = 60, sorCoef = 0.12,
+    -- Seal of Righteousness, Holy damage added to each swing (read from its
+    -- tooltip when possible): rank 8 is 18.8 x weapon speed, x1.2 with a
+    -- two-hander, +12% of spell damage. Does not crit. Under Unsealed Wrath
+    -- its own copy is stored too and fires on the next Seal of Command
+    -- swing, so each twist deals it twice.
+    sorPerSpeed = 18.8 * 1.2, sorCoef = 0.12,
     -- Hammer of Wrath: learned at 44 in Forever (ranks at 44 / 52 / 60), 6 sec
     -- cooldown, 1 sec cast (instant with Champion of the Light 5/5).
     -- 489 to 538 Holy damage +42.9% of spell damage, ranged hit and crit.
@@ -62,7 +66,8 @@ Model.CONST = {
 }
 local K = Model.CONST
 
-Model.DEFAULT_FIGHT = { judge = 9, execute = 0.2, uwStacks = 3 }
+-- judge = nil: Judgement on cooldown (10 sec, -1 per Improved Judgement rank).
+Model.DEFAULT_FIGHT = { execute = 0.2, uwStacks = 3 }
 
 -- A level-60 Ret with blues/epics, used when the client gives us nothing.
 function Model.DefaultState()
@@ -72,7 +77,7 @@ function Model.DefaultState()
         sp = 60, spcrit = 8, spellhit = 0,
         hp = 4500, armor = 4500, defense = 300, dodge = 5, parry = 5,
         talents = { vengeance = 0, champion = 0, sacredArbiter = 0, unsealedWrath = 0, holyStrike = 1 },
-        fight = { judge = 9, execute = 0.2, uwStacks = 3 },
+        fight = { execute = 0.2, uwStacks = 3 },
     }
 end
 
@@ -159,7 +164,7 @@ function Model.Dps(st)
     local socPerSec = K.socPPM / 60 * landed * uwShare + storedPerSec
     local seals = 1 + (t.improvedSeals or 0) * K.improvedSealsPerRank
     local soc = socPerSec * (val("soc", "weapon", K.socWeapon) * swing + K.socCoef * sp) * (landed + specialCrit) * seals
-    local sor = sorPerSec * (val("sor", "base", K.sorBase) + K.sorCoef * sp) * seals
+    local sor = 2 * sorPerSec * (val("sor", "base", K.sorPerSpeed * speed) + K.sorCoef * sp) * seals
 
     -- Spell hit table: kept for spells that use it (none of the rotation's
     -- damage does in Forever: Judgement is melee, Hammer of Wrath ranged).
@@ -167,7 +172,7 @@ function Model.Dps(st)
         + math.max(0, target - level - 3) * 11
     local sHit = 1 - math.max(1, spellMissBase - (st.spellhit or 0)) / 100
     local spcrit = math.max(0, st.spcrit or 0) / 100
-    local judge = math.max(1, f.judge or 9)
+    local judge = math.max(1, f.judge or (K.judgementCD - (t.improvedJudgement or 0) * K.improvedJudgementPerRank))
     -- Judgement of Command: melee table, never dodged (no active defense).
     local jHit = 1 - miss
     local joc = (val("soc", "base", K.jocBase) + K.jocCoef * sp) * jHit * (1 + crit) / judge * seals
@@ -194,7 +199,7 @@ function Model.Dps(st)
     local events = {
         { dur / speed, whiteCrit },
         { dur * socPerSec, specialCrit },
-        { dur * sorPerSec, 0 },
+        { 2 * dur * sorPerSec, 0 },
         { dur / judge, jHit * crit },
         { useHS and dur / hsCD or 0, specialCrit },
         { exec * dur / howCD, (1 - miss) * crit },
@@ -205,7 +210,9 @@ function Model.Dps(st)
     local veng = (t.vengeance or 0) * K.vengeancePerRank / 100 * stacks
 
     local raw = white + soc + sor + joc + hs + how
-    return raw * (1 + veng), {
+    -- Two-Handed Weapon Specialization: every hit above is Physical or Holy.
+    local twoHand = 1 + (t.twoHandSpec or 0) * K.twoHandSpecPerRank
+    return raw * (1 + veng) * twoHand, {
         white = white, soc = soc, sor = sor, joc = joc, holyStrike = hs, how = how,
         vengeance = veng, stacks = stacks, miss = miss, spellMiss = 1 - sHit,
     }
