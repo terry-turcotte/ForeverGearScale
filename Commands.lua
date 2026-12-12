@@ -70,9 +70,24 @@ function handlers.status()
     local p = profileOrSay()
     if not p then return end
     local st, t = p.state, p.state.talents
-    say(string.format("Retribution · model %.0f DPS vs a mob %s%s", p.dps,
+    say(string.format("Retribution · %d sec fight · own buffs %.0f DPS vs a mob %s · raid buffs %.0f DPS vs a level 63 boss%s",
+        st.fight.length or 120, p.dps,
         st.target == st.level and "of your level" or string.format("%+d levels from you", st.target - st.level),
-        p.overridden and " · some weights pinned" or ""))
+        p.raid and p.raid.dps or 0, p.overridden and " · some weights pinned" or ""))
+    local names = {}
+    for _, b in ipairs(p.activeBuffs or {}) do names[#names + 1] = b.key end
+    print("  buffs on you now (taken off first): " .. (#names > 0 and table.concat(names, ", ") or "none"))
+    for _, sc in ipairs(p.scenarios or {}) do
+        local a = sc.parts.shares or {}
+        print(string.format("  %s: %d mana, %.1f mana/sec · cast share: seals %d%% · Consecration %d%% · Hammer %d%% · target armor %d",
+            sc.label, math.floor(sc.state.mana or 0), sc.state.regen or 0, math.floor((a.seals or 1) * 100 + 0.5),
+            math.floor((a.cons or 0) * 100 + 0.5), math.floor((a.how or 0) * 100 + 0.5), sc.state.targetArmor or 0))
+        local procs = {}
+        for _, x in ipairs(sc.parts.procs or {}) do
+            procs[#procs + 1] = string.format("%s %d%% up", x.name, math.floor(x.uptime * 100 + 0.5))
+        end
+        if #procs > 0 then print("    weapon procs: " .. table.concat(procs, " · ")) end
+    end
     print(string.format("  AP %d · crit %.2f%% · hit %.1f%% · weapon skill %d · weapon %.1f DPS, %.2f speed",
         st.ap, st.crit, st.hit, st.wskill, st.wdps, st.speed))
     print(string.format("  Holy spell damage %d · spell crit %.2f%% · spell hit %.1f%%", st.sp, st.spcrit, st.spellhit))
@@ -99,6 +114,7 @@ function handlers.status()
             st.fight.uwStacks, p.dps - base, at(2), at(3)))
     end
     local how = (p.parts.how or 0) > 0 and "yes"
+        or (p.raid and (p.raid.parts.how or 0) > 0 and "raid buffs only (own buffs: out of mana by the execute phase)")
         or (st.level < NS.Model.CONST.howLevel and ("no, learned at " .. NS.Model.CONST.howLevel))
         or ((st.spells and st.spells.how and st.spells.how.known == false) and "no, not in your spellbook")
         or "no"
@@ -107,8 +123,12 @@ function handlers.status()
     local x = p.parts
     print(string.format("  melee miss %.1f%% · spell miss %.0f%% · Vengeance %.1f stacks avg (+%.1f%% damage)",
         x.miss * 100, x.spellMiss * 100, x.stacks, x.vengeance * 100))
-    print(string.format("  DPS: white %.0f · Seal of Command %.0f · Righteousness %.0f · Holy Strike %.0f · Judgement %.0f · Hammer %.0f",
-        x.white, x.soc, x.sor, x.holyStrike, x.joc, x.how))
+    for _, sc in ipairs(p.scenarios or { p }) do
+        local y, m = sc.parts, sc.parts.mult or 1
+        print(string.format("  DPS (%s): white %.0f · Windfury %.0f · Seal of Command %.0f · Righteousness %.0f · Holy Strike %.0f · Judgement %.0f · Hammer %.0f · Consecration %.0f",
+            sc.label or "", y.white * m, (y.windfury or 0) * m, y.soc * m, y.sor * m, y.holyStrike * m, y.joc * m,
+            y.how * m, (y.consecration or 0) * m))
+    end
     local e = p.ehParts
     local m = e.table
     print(string.format("  Effective health %.0f vs a level %d mob: %d health · %d armor (%.1f%% reduction) · defense %d",
@@ -123,11 +143,12 @@ end
 function handlers.weights()
     local p = profileOrSay()
     if not p then return end
-    say("DPS points per stat (1 AP = 5 pts):")
+    say("DPS points per stat (1 AP = 5 pts), own buffs / raid buffs:")
+    local raid = p.raid and p.raid.weights or {}
     for _, s in ipairs(NS.STATS) do
         local w = p.weights[s.id]
         if w and w ~= 0 or p.pinned[s.id] then
-            print(string.format("  %s%-9s %s: %s", p.pinned[s.id] and "*" or " ", s.id, s.name, fmtW(w)))
+            print(string.format("  %s%-9s %s: %s / %s", p.pinned[s.id] and "*" or " ", s.id, s.name, fmtW(w), fmtW(raid[s.id] or 0)))
         end
     end
     say(string.format("Effective health per stat (raw EH, at %.0f EH):", p.eh))
@@ -156,7 +177,8 @@ end
 local FIGHT = { target = { 1, 83 }, judge = { 1, 60 }, execute = { 0, 1 }, uwstacks = { 1, 3 } }
 local TALENT = { vengeance = "vengeance", champion = "champion", arbiter = "sacredArbiter",
     unsealed = "unsealedWrath", divinestrength = "divineStrength", divineintellect = "divineIntellect",
-    improvedseals = "improvedSeals", precision = "precision", holyconduit = "holyConduit", sacredduty = "sacredDuty",
+    improvedseals = "improvedSeals", precision = "precision", holyconduit = "holyConduit",
+    improvedjudgement = "improvedJudgement", conviction = "conviction", twohandspec = "twoHandSpec",
     holystrike = "holyStrike" }
 
 function handlers.set(arg)
@@ -228,7 +250,7 @@ end
 handlers.talents = handlers.build
 
 local SPELL_LABEL = { how = "Hammer of Wrath", holyStrike = "Holy Strike", soc = "Seal of Command (Judgement)",
-    sor = "Seal of Righteousness (per hit)" }
+    sor = "Seal of Righteousness (per hit)", consecration = "Consecration (per tick)", judgement = "Judgement" }
 
 function handlers.spells()
     local spells = NS.Character.ReadSpells()
@@ -238,12 +260,16 @@ function handlers.spells()
     local K = NS.Model.CONST
     local DEF = {
         how = { base = K.howBase, cd = K.howCD }, holyStrike = { base = K.holyStrikeBase, weapon = K.holyStrikeWeapon, cd = K.holyStrikeCD },
-        soc = { base = K.jocBase, weapon = K.socWeapon }, sor = { base = K.sorBase },
+        soc = { base = K.jocBase, weapon = K.socWeapon }, sor = {},
+        consecration = { base = K.consTick }, judgement = {},
     }
+    for key, d in pairs(DEF) do d.cost = K.cost[key] end
+    DEF.judgement.costPct = K.judgementCostPct
     say("spell numbers read from your spellbook (default in brackets when not found):")
-    for _, key in ipairs({ "how", "holyStrike", "soc", "sor" }) do
+    for _, key in ipairs({ "how", "holyStrike", "soc", "sor", "consecration", "judgement" }) do
         local sp, d = spells[key], DEF[key]
         if sp.id then
+            if key == "consecration" then sp = setmetatable({ base = sp.tick }, { __index = sp }) end
             local function f(field, fmt)
                 if sp[field] then return string.format(fmt, sp[field]) end
                 if d[field] then return "[" .. string.format(fmt, d[field]) .. "]" end
@@ -252,6 +278,11 @@ function handlers.spells()
             print(string.format("  %s (id %s): damage %s · weapon %s · cooldown %s", SPELL_LABEL[key], tostring(sp.id),
                 f("base", "%.1f"), sp.weapon and string.format("%d%%", sp.weapon * 100)
                     or (d.weapon and string.format("[%d%%]", d.weapon * 100) or "-"), f("cd", "%g sec")))
+            local cost = sp.cost and string.format("%d mana", sp.cost)
+                or sp.costPct and string.format("%g%% of base mana", sp.costPct * 100)
+                or d.cost and string.format("[%d mana]", d.cost)
+                or d.costPct and string.format("[%g%% of base mana]", d.costPct * 100) or "-"
+            print("    mana cost " .. cost)
             local text = table.concat(sp.lines or {}, " / ")
             if #text > 200 then text = text:sub(1, 200) .. "..." end
             print("    " .. text)

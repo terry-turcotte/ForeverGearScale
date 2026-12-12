@@ -22,6 +22,11 @@ function ItemStats.Key(link)
     return s:match("item:[%-%d:]+") or s
 end
 
+-- Item and enchant ids of an item link (item:itemID:enchantID:...).
+function ItemStats.ItemID(link)
+    return tonumber(link and link:match("item:(%-?%d+)"))
+end
+
 -- Returns stats, misses — or nil when the item isn't in the client cache yet.
 function ItemStats.Get(link)
     if not link or C.IsSecret(link) then return nil end
@@ -33,6 +38,15 @@ function ItemStats.Get(link)
     if not ok or not lines or #lines < 2 then return nil end
     -- Uncached items come back as a single "Retrieving item information" line.
     local stats, miss = NS.Parser.Parse(lines)
+    -- A weapon proc the model knows is scored, not "not scored".
+    local id = ItemStats.ItemID(link)
+    if id and NS.PROCS and NS.PROCS["proc" .. id] then
+        stats["proc" .. id] = 1
+        for i = #miss, 1, -1 do
+            local l = miss[i]:lower()
+            if l:match("^chance on hit") or l:match("^chances quand vous touchez") then table.remove(miss, i); break end
+        end
+    end
     cache[link] = { stats = stats, miss = miss }
     return stats, miss
 end

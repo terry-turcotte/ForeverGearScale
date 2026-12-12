@@ -136,3 +136,45 @@ function C.GetKnownSpellID(name)
         if r[1] and r[2] then return r[8] end   -- name, rank, icon, castTime, minRange, maxRange, spellID
     end
 end
+
+-- Name of a spell by id, in the client's language; nil if unknown.
+function C.GetSpellName(spellID)
+    if C_Spell and C_Spell.GetSpellName then
+        local ok, n = pcall(C_Spell.GetSpellName, spellID)
+        if ok and type(n) == "string" and not C.IsSecret(n) then return n end
+    end
+    if GetSpellInfo then
+        local ok, n = pcall(GetSpellInfo, spellID)
+        if ok and type(n) == "string" and not C.IsSecret(n) then return n end
+    end
+end
+
+-- The player's buffs: a list of { name, spellId, points } (points: the
+-- aura's values when the client gives them). Secret values are skipped.
+function C.GetPlayerBuffs()
+    local out = {}
+    for i = 1, 40 do
+        local name, spellId, points
+        if C_UnitAuras and C_UnitAuras.GetAuraDataByIndex then
+            local ok, a = pcall(C_UnitAuras.GetAuraDataByIndex, "player", i, "HELPFUL")
+            if not ok or type(a) ~= "table" then break end
+            name, spellId, points = a.name, a.spellId, a.points
+        elseif UnitBuff then
+            local r = { pcall(UnitBuff, "player", i) }
+            if not r[1] or not r[2] then break end
+            name, spellId = r[2], r[11]
+        else
+            break
+        end
+        if not C.IsSecret(name) and not C.IsSecret(spellId) then
+            local pts = {}
+            if type(points) == "table" then
+                for j, v in ipairs(points) do
+                    if type(v) == "number" and not C.IsSecret(v) then pts[j] = v end
+                end
+            end
+            out[#out + 1] = { name = name, spellId = spellId, points = pts }
+        end
+    end
+    return out
+end
