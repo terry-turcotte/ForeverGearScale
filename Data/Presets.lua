@@ -9,7 +9,7 @@ local _, NS = ...
 NS.RET = {
     name = "Retribution",
     weights = {
-        str = 10, agi = 3.5, ap = 5, hit = 70, crit = 70, wskill = 25, wdps = 70,
+        str = 10, agi = 3.5, ap = 5, hit = 70, crit = 70, exp = 70, wskill = 25, wdps = 70,
         int = 1, spdmg = 2.5, spboth = 2.5, spcrit = 8, spellhit = 10,
     },
 }

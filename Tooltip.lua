@@ -104,22 +104,31 @@ local function ehResult(profile, equipped, candidate, isEquipped)
     return res
 end
 
-local function render(tt, profile, res, gain, label, missCount, isEquipped, eh)
+-- One DPS row per scenario (own buffs, raid buffs). rows[i] = { sc, res, gain }.
+local function dpsRows(tt, rows, label, isEquipped)
+    for i, r in ipairs(rows) do
+        local name = "  " .. DPS_COLOR .. "DPS|r " .. GREY .. r.sc.label .. "|r"
+        if i == 1 and label then name = name .. GREY .. "  vs " .. label .. "|r" end
+        local c = isEquipped and { 1, 1, 1 } or COLOR[r.res.status]
+        tt:AddDoubleLine(name, fmtDps(r.gain, r.sc.dps), 1, 1, 1, c[1], c[2], c[3])
+    end
+end
+
+local function render(tt, profile, rows, label, missCount, isEquipped, eh)
     addSpacer(tt)
     local header = GOLD .. "Gear Scale|r " .. GREY .. "· " .. (profile.specName or "?") .. "|r"
+    local fight = string.format("%d sec fight", (profile.state.fight and profile.state.fight.length) or 120)
     if isEquipped then
-        tt:AddDoubleLine(header, GREY .. "Equipped|r")
-        tt:AddDoubleLine("  " .. DPS_COLOR .. "DPS|r", fmtDps(gain, profile.dps), 1, 1, 1, 1, 1, 1)
+        tt:AddDoubleLine(header, GREY .. "Equipped · " .. fight .. "|r")
+        dpsRows(tt, rows, nil, true)
         if eh then
             tt:AddDoubleLine("  " .. EH_COLOR .. "Effective health|r", fmtEH(eh.D, profile.eh), 1, 1, 1, 1, 1, 1)
         end
         return
     end
 
-    tt:AddLine(header)
-    local c = COLOR[res.status]
-    tt:AddDoubleLine("  " .. DPS_COLOR .. "DPS|r" .. (label and (GREY .. "  vs " .. label .. "|r") or ""),
-        fmtDps(gain, profile.dps), 1, 1, 1, c[1], c[2], c[3])
+    tt:AddDoubleLine(header, GREY .. fight .. "|r")
+    dpsRows(tt, rows, label, false)
     if eh then
         local ec = COLOR[eh.status]
         tt:AddDoubleLine("  " .. EH_COLOR .. "Effective health|r " .. GREY .. fmt(eh.A) .. " > " .. fmt(eh.B) .. "|r",
@@ -127,6 +136,7 @@ local function render(tt, profile, res, gain, label, missCount, isEquipped, eh)
     end
 
     if IsShiftKeyDown() then
+        local res = rows[1].res
         for n = 1, math.min(4, #res.swings) do
             local s = res.swings[n]
             local sc = COLOR[s.c > 0 and "gain" or (s.c < 0 and "loss" or "even")]
@@ -147,6 +157,23 @@ local function render(tt, profile, res, gain, label, missCount, isEquipped, eh)
             tt:AddLine("    " .. GREY .. missCount .. " special effect(s) not scored|r")
         end
     end
+end
+
+-- Each scenario's verdict on swapping `eq` for `cand`.
+local function scenarioRows(profile, eq, cand, isEquipped)
+    local rows = {}
+    for _, sc in ipairs(profile.scenarios or { profile }) do
+        local pts, gain
+        if isEquipped then
+            pts, gain = sc.dpsDelta(cand, {})   -- what it adds over not wearing it
+            pts, gain = -pts, -gain
+            rows[#rows + 1] = { sc = sc, gain = gain, res = NS.Scoring.Compare({}, cand, sc.weights, pts) }
+        else
+            pts, gain = sc.dpsDelta(eq, cand)
+            rows[#rows + 1] = { sc = sc, gain = gain, res = NS.Scoring.Compare(eq, cand, sc.weights, pts) }
+        end
+    end
+    return rows
 end
 
 local function onItemTooltip(tt)
@@ -170,28 +197,26 @@ local function onItemTooltip(tt)
     for _, o in ipairs(opts) do
         for _, l in ipairs(o.links) do
             if ItemStats.Key(l) == key then
-                -- what it adds over not wearing it
-                local pts, gain = profile.dpsDelta(candidate, {})
-                local res = NS.Scoring.Compare({}, candidate, profile.weights, -pts)
-                render(tt, profile, res, -gain, nil, 0, true, ehResult(profile, {}, candidate, true))
+                render(tt, profile, scenarioRows(profile, nil, candidate, true), nil, 0, true,
+                    ehResult(profile, {}, candidate, true))
                 tt:Show()
                 return
             end
         end
     end
 
-    -- Otherwise compare against each slot it could replace; keep the best.
-    local best, bestGain, bestLabel, bestEq
+    -- Otherwise compare against each slot it could replace; keep the best
+    -- (by the own-buffs scenario: the levelling one).
+    local best, bestLabel, bestEq
     for _, o in ipairs(opts) do
         local eq = ItemStats.Sum(o.links)
         if eq then
-            local pts, gain = profile.dpsDelta(eq, candidate)
-            local res = NS.Scoring.Compare(eq, candidate, profile.weights, pts)
-            if not best or res.D > best.D then best, bestGain, bestLabel, bestEq = res, gain, o.label, eq end
+            local rows = scenarioRows(profile, eq, candidate, false)
+            if not best or rows[1].res.D > best[1].res.D then best, bestLabel, bestEq = rows, o.label, eq end
         end
     end
     if not best then return end
-    render(tt, profile, best, bestGain, bestLabel, #candMiss, false, ehResult(profile, bestEq, candidate, false))
+    render(tt, profile, best, bestLabel, #candMiss, false, ehResult(profile, bestEq, candidate, false))
     tt:Show()   -- resize to fit the new lines
 end
 

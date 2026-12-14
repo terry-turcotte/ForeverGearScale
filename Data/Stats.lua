@@ -15,6 +15,7 @@ NS.STATS = {
     { id = "rap",      name = "Ranged Attack Power",  group = "offense" },
     { id = "hit",      name = "Hit %",                group = "offense" },
     { id = "crit",     name = "Crit %",               group = "offense" },
+    { id = "exp",      name = "Expertise %",          group = "offense" },
     { id = "wskill",   name = "Weapon skill",         group = "offense" },
     { id = "wdps",     name = "Weapon DPS",           group = "offense" },
     { id = "speed",    name = "Weapon speed",         group = "offense" },
