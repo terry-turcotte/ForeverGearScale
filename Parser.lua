@@ -113,6 +113,15 @@ function Parser.Parse(lines)
                             end
                         elseif has(l, "damage and healing", "dégâts et les soins", "dégâts et soins") then
                             id = "spboth"
+                        elseif has(l, "healing", "soins") and has(l, "damage", "dégâts") and l:match("%d+%D+%d+") then
+                            -- Forever: "Increases healing done by up to 35 and damage
+                            -- done by up to 12 for all magical spells and effects."
+                            local a, b = l:match("(%d+)%D+(%d+)")
+                            local hp = l:find("healing", 1, true) or l:find("soins", 1, true)
+                            local dp = l:find("damage", 1, true) or l:find("dégâts", 1, true)
+                            if hp < dp then add("heal", tonumber(a)); add("spdmg", tonumber(b))
+                            else add("spdmg", tonumber(a)); add("heal", tonumber(b)) end
+                            done = true
                         elseif has(l, "healing", "soins") and spell then
                             id = "heal"
                         elseif (has(l, "damage done by", "dégâts infligés par", "dégâts des sorts", "dégâts de vos sorts"))

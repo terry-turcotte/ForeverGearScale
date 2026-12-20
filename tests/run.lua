@@ -68,7 +68,7 @@ C_Spell = { GetSpellInfo = function(name)
 end }
 -- Character sheet: a geared level 60 Ret.
 local SHEET = { level = 60, ap = 1200, crit = 20, hit = 2, spellhit = 0, spcrit = 9, sp = 80,
-    speed = 3.6, skill = 300, hp = 5000, armor = 5500, dodge = 0, parry = 0, def = 300,
+    speed = 3.6, skill = 300, heal = 90, hp = 5000, armor = 5500, dodge = 0, parry = 0, def = 300,
     str = 300, agi = 100, sta = 250, int = 150, spi = 80, mana = 4000, regen = 10 }
 local STAT_ORDER = { "str", "agi", "sta", "int", "spi" }
 function UnitStat(_, i) local v = SHEET[STAT_ORDER[i]]; return v, v, 0, 0 end
@@ -84,6 +84,7 @@ function GetHitModifier() return SHEET.hit end
 function GetSpellHitModifier() return SHEET.spellhit end
 function GetSpellCritChance() return SHEET.spcrit end
 function GetSpellBonusDamage() return SHEET.sp end
+function GetSpellBonusHealing() return SHEET.heal end
 function UnitAttackSpeed() return SHEET.speed end
 function UnitHealthMax() return SHEET.hp end
 function GetDodgeChance() return SHEET.dodge end
@@ -445,6 +446,169 @@ test("model: raid scenario adds Windfury, Judgement of Wisdom and boss armor", f
     near(c.consecration, b.consecration, "armor doesn't touch Holy damage")
 end)
 
+---------------------------------------------------------------- holy
+test("parser: Forever's split healing / damage line (English and French)", function()
+    local s = NS.Parser.Parse({ "Whitesoul Helm", "509 Armor", "+15 Intellect", "+15 Spirit",
+        "Equip: Increases healing done by up to 35 and damage done by up to 12 for all magical spells and effects." })
+    eq(s.heal, 35); eq(s.spdmg, 12); eq(s.spboth, nil); eq(s.int, 15); eq(s.spi, 15)
+    local f = NS.Parser.Parse({ "Heaume", "Équipé : Augmente les dégâts infligés de 12 au maximum et les soins prodigués de 35 au maximum par les sorts et effets magiques." })
+    eq(f.heal, 35); eq(f.spdmg, 12)
+end)
+
+local H = NS.Holy
+local function holyState(over)
+    local st = M.DefaultState()
+    st.heal, st.int, st.spi, st.mana, st.spcrit, st.regen, st.baseMana = 370, 301, 195, 5747, 10, 15, 1512
+    st.fight = { length = 120, execute = 0.2 }
+    for k, v in pairs(over or {}) do st[k] = v end
+    return H.State(st)
+end
+
+test("holy: build 35/16/0 and the state it makes", function()
+    local B = NS.BUILD_HOLY
+    local n = 0
+    for _, v in pairs(B.talents) do n = n + v end
+    eq(n, 51, "35 Holy + 16 Protection")
+    for k in pairs(B.talents) do assert(B.maxRank[k] and B.talents[k] <= B.maxRank[k], k) end
+    local st = holyState()
+    near(st.spiritCast, 0.30, "Reverence 2/2")
+    near(st.regen, 15 + 0.30 * M.SpiritRegen(195), "no Spirit regen in the sheet's casting regen yet")
+    near(st.spellhit, 8, "Divine Precision 2/2")
+    eq(st.talents.champion, nil, "Ret talents are gone: Intellect gives no spell damage")
+    -- the sheet already holds 30% of Spirit regen while casting: not counted twice
+    local S = M.SpiritRegen(195)
+    local had = H.State((function() local x = M.DefaultState(); x.spi = 195; x.regen = 10 + 0.3 * S; x.regenBase = 10 + S; return x end)())
+    near(had.regen, 10 + 0.3 * S)
+    near(M.SpiritRegen(40), 10); near(M.SpiritRegen(130), 12.5 + 10)
+end)
+
+test("holy: healing rotation, Oath of Light, crit and mana", function()
+    local st = holyState()
+    local hps, b = H.Heal(st)
+    assert(hps > 200 and hps < 700, hps)
+    local sum = 0
+    for _, v in pairs(b.parts) do sum = sum + v end
+    near(sum, hps, "parts add up")
+    near(b.time[1] + b.time[2] + b.time[3] + b.time[4], 1, "time shares add up")
+    assert(b.parts.holyShock > 0 and b.parts.lightsVigil > 0 and b.parts.flash > 0 and b.parts.holyLight > 0)
+    -- more healing power, crit, mana and regen all heal more
+    for _, over in ipairs({ { heal = 470 }, { spcrit = 20 }, { mana = 7000 }, { regen = 40 } }) do
+        assert(H.Heal(holyState(over)) > hps, next(over))
+    end
+    -- Oath of Light on the target of every Holy Light / Flash
+    local tank = holyState(); tank.fight.oath = 1
+    assert(H.Heal(tank) > hps)
+    -- plenty of mana: Holy Light the whole fight, never out of mana
+    local rich = holyState({ regen = 500 })
+    local _, r = H.Heal(rich)
+    near(r.time[1], 1); eq(r.parts.flash, 0)
+    -- no mana at all: what the regen pays for
+    local dry = holyState({ mana = 1, regen = 5 })
+    local d, e = H.Heal(dry)
+    assert(d > 0 and d < hps); assert(e.time[4] > 0.9, e.time[4])
+end)
+
+test("holy: healing weights (1 healing power = 1)", function()
+    local w = H.Weights("heal", holyState())
+    near(w.heal, 1); near(w.spboth, 1, "damage and healing counts as healing")
+    assert(w.int > 0.5 and w.mp5 > 1 and w.spcrit > 5 and w.spi > 0 and w.mana > 0, "Int, mp5, crit, Spirit, mana")
+    -- Spirit only through Reverence
+    local st = holyState(); st.spiritCast = 0
+    near(H.Weights("heal", st).spi, 0)
+    -- Intellect and mp5 are worth more when mana runs short
+    local dry = H.Weights("heal", holyState({ mana = 3000, regen = 5 }))
+    assert(dry.mp5 > w.mp5 and dry.int > w.int)
+    -- swaps: healing power up, the exact model
+    local pts, gain = H.Delta("heal", holyState(), { heal = 10 }, { heal = 40 })
+    near(pts, 30, "30 healing power"); assert(gain > 0)
+end)
+
+test("holy: DPS rotation and weights (1 spell damage = 1)", function()
+    local st = holyState({ target = 63, targetArmor = 976, ap = 600, crit = 8, hit = 3, wdps = 40, speed = 2.5, sp = 120, regen = 60 })
+    st.twoHand = false
+    local dps, b = H.Dps(st)
+    assert(dps > 0)
+    for _, k in ipairs({ "white", "sor", "jor", "holyStrike", "holyShock", "consecration", "how" }) do
+        assert(b[k] > 0, k)
+    end
+    near(b.spellMiss, 0.09, "17% vs a boss, less Divine Precision's 8%")
+    local w = H.Weights("dps", st)
+    near(w.spdmg, 1); near(w.spboth, 1)
+    assert(w.str > 0 and w.crit > 0 and w.hit > 0 and w.wdps > 0 and w.spellhit > 0 and w.int > 0)
+    eq(w.heal, nil, "healing power doesn't deal damage")
+    -- Holy Shock is a talent: without it, no Holy Shock damage
+    st.talents.holyShock = 0
+    local _, c = H.Dps(st)
+    eq(c.holyShock, 0)
+end)
+
+test("profile + tooltip: Holy rows", function()
+    NS.Profile.Invalidate()
+    local p = NS.Profile.Get()
+    eq(#p.scenarios, 5)
+    eq(p.scenarios[1].kind, "heal"); eq(p.scenarios[2].spec, "holy"); eq(p.scenarios[3], p.shock)
+    eq(p.scenarios[4], p.own); eq(p.scenarios[5], p.raid)
+    assert(p.holyHeal.value > 0 and p.holyDps.value > 0)
+    eq(p.holyHeal.state.heal, 90 + 0, "healing power from the sheet")
+    near(p.holyHeal.weights.heal, 1)
+    eq(p.holyHeal.state.talents.lightsVigil, 1)
+    eq(p.holyHeal.state.target, 63, "raid buffs vs a boss")
+    eq(p.own.state.talents.unsealedWrath, 1, "Ret rows keep their build")
+    -- a healing item: the healing row goes up, the Ret rows don't move
+    local libram = item(5001, "INVTYPE_HEAD", { "Holy Helm", "Head  Plate", "400 Armor", "+10 Strength", "+10 Stamina",
+        "Equip: Increases healing done by up to 44 and damage done by up to 15 for all magical spells and effects." })
+    local out = hover(libram)
+    local hp = out:match("Heal|r Holy [^\n]-|| %+(%d+%.%d)%%")
+    assert(hp and tonumber(hp) > 0, out)
+    NS.Commands.Run("status"); NS.Commands.Run("weights"); NS.Commands.Run("build")
+    NS.Commands.Run("set oath 1")
+    assert(NS.Profile.Get().holyHeal.value > p.holyHeal.value, "Oath target gets every Holy Light / Flash")
+    NS.Commands.Run("set oath auto")
+    NS.Commands.Run("holy off")
+    eq(#NS.Profile.Get().scenarios, 3)
+    assert(not hover(libram):find("Holy", 1, true))
+    NS.Commands.Run("holy on")
+    eq(#NS.Profile.Get().scenarios, 5)
+end)
+
+
+test("shockadin: 21/0/30 build on the Ret model, Holy Shock and its weights", function()
+    local B = NS.BUILD_SHOCK
+    local n, holy = 0, 0
+    for k, v in pairs(B.talents) do
+        n = n + v
+        assert(B.maxRank[k] and v <= B.maxRank[k], k)
+    end
+    eq(n, 51, "21 Holy + 30 Retribution")
+    eq(B.talents.unsealedWrath, nil); eq(B.talents.holyShock, 1); eq(B.talents.vengeance, 3)
+    NS.Profile.Invalidate()
+    local p = NS.Profile.Get()
+    local sc = p.shock
+    eq(sc.spec, "shock"); eq(sc.state.target, 63); eq(sc.state.talents.champion, 5)
+    eq(sc.state.talents.unsealedWrath, nil, "Seal of Command on every swing, no twist")
+    near(sc.state.spellhit, p.live.spellhit + 8, "Divine Precision 2/2")
+    assert(sc.parts.holyShock > 0 and sc.parts.soc > 0 and sc.parts.sor == 0, "Holy Shock, Seal of Command, no Righteousness")
+    near(sc.weights.ap, 5, "Ret scale: 1 AP = 5")
+    assert(sc.weights.spdmg > p.raid.weights.spdmg, "spell damage is worth more with Holy Shock")
+    assert(sc.weights.spellhit > p.raid.weights.spellhit, "spell hit too")
+    -- Holy Shock, Divine Favor: on the Ret model, off for the Ret rows
+    eq(p.raid.parts.holyShock, 0)
+    local st = sc.state
+    local d0, b0 = M.Dps(st)
+    local t = {}
+    for k, v in pairs(st.talents) do t[k] = v end
+    t.divineFavor = 0
+    local x = {}
+    for k, v in pairs(st) do x[k] = v end
+    x.talents = t
+    local _, b1 = M.Dps(x)
+    assert(b1.holyShock < b0.holyShock, "Divine Favor: one sure crit every 2 min")
+    NS.Commands.Run("shock off")
+    eq(NS.Profile.Get().shock, nil); eq(#NS.Profile.Get().scenarios, 4)
+    NS.Commands.Run("shock on")
+    eq(#NS.Profile.Get().scenarios, 5)
+end)
+
 ---------------------------------------------------------------- scoring
 test("scoring: verdicts on DPS only", function()
     local w = NS.RET.weights
@@ -460,7 +624,7 @@ end)
 ---------------------------------------------------------------- profile
 test("profile: reads the sheet and talents, live weights", function()
     local p = NS.Profile.Get()
-    eq(p.specName, "Retribution")
+    eq(p.specName, "Paladin")
     eq(p.live.ap, 1200); eq(p.live.crit, 20); eq(p.live.hit, 2); eq(p.live.sp, 80)
     eq(p.state.ap, 1312, "own buffs: + Blessing of Might"); eq(p.state.mana, 4000); eq(p.state.regen, 10)
     eq(p.state.baseMana, 4000 - 20 - 15 * 130)
@@ -684,7 +848,10 @@ EQUIPPED[1] = equippedHelm
 test("tooltip: upgrade lines added", function()
     local out = hover(newHelm)
     assert(out:find("Gear Scale", 1, true), out)
-    assert(out:find("Retribution", 1, true), out)
+    assert(out:find("Paladin", 1, true), out)
+    local heal, holy, own = out:find("Heal|r Holy", 1, true), out:find("DPS|r Holy", 1, true), out:find("DPS|r Ret", 1, true)
+    assert(heal and holy and own and heal < holy and holy < own, "rows: Holy healing, Holy DPS, then Ret\n" .. out)
+    assert(out:find("Heal|r Holy |cff9b8f80raid buffs|r || 0.0%", 1, true), "no healing stat: no healing change\n" .. out)
     assert(not out:find("Upgrade", 1, true) and not out:find("grade", 1, true), "no verdict text\n" .. out)
     assert(not out:find("DPS score", 1, true) and not out:find("Shift", 1, true), out)
     assert(not out:find("Defense", 1, true) and not out:find("Sustain", 1, true), out)
@@ -820,7 +987,8 @@ test("profile + tooltip: the weapon's proc is read and scored", function()
     -- hovering Destiny: an upgrade over the same sword without the proc, on both rows
     local out = hover(destiny)
     local _, n = out:gsub("buffs|r[^\n]* || %+%d+%.%d%%", "")
-    eq(n, 2, "both rows gain:\n" .. out)
+    eq(n, 3, "the Ret rows and the Shockadin row gain:\n" .. out)
+    assert(out:find("Shockadin |cff9b8f80raid buffs|r || %+%d"), out)
     EQUIPPED[16], EQUIPPED[17] = oldMH, oldOH
     NS.Profile.Invalidate()
 end)

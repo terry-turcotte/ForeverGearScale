@@ -7,10 +7,12 @@ local C = NS.Compat
 local DEFAULTS = {
     enabled = true,
     showEH = true,  -- the effective health line in the tooltip
+    showHoly = true, -- the Holy rows (healing, Holy DPS)
+    showShock = true, -- the Shockadin DPS row
     ignoreEnchants = true,
     debug = false,
     pins = {},      -- stats whose DPS weight you set by hand: { hit = 0, ... }
-    fight = {},     -- { target = 63, judge = 9, execute = 0.2 } (only what you changed)
+    fight = {},     -- { target = 63, judge = 9, execute = 0.2, oath = 0.5 } (only what you changed)
     talents = {},   -- ranks changed from the build (Data/Build.lua): { improvedSeals = 3, holyStrike = 0 }
 }
 

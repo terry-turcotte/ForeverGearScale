@@ -70,6 +70,10 @@ Model.CONST = {
     -- with 10% mana or more, after everything else.
     consTick = 39, consCoef = 0.042, consCD = 8, consMinMana = 0.10, consLevel = 20,
     spellCritMult = 1.5,
+    -- Holy Shock rank 4 (Holy talent, the Shockadin row): 334 to 362 Holy
+    -- +42.9% of spell damage, spell hit and crit (x1.5), 10 sec cooldown, 325
+    -- mana. Divine Favor (2 min) makes one of them a sure crit.
+    shockBase = 348, shockCoef = 0.429, shockCD = 10, divineFavorCD = 120, divineFavorCostPct = 0.04,
     -- Judgement of the Crusader (rank 6): the target takes up to 161 more Holy
     -- damage, scaled by each hit's own spell damage coefficient. The paladin
     -- judges it once at the pull; swings keep it up.
@@ -84,7 +88,7 @@ Model.CONST = {
     -- Benediction (-2%/rank) cuts the seals, Holy Strike and Consecration;
     -- Holy Conduit (-20%/rank) cuts Consecration and Hammer of Wrath;
     -- Sanctified Judgement (3/3) gives back 60% of the judged seal's cost.
-    cost = { soc = 210, sor = 200, holyStrike = 20, how = 425, consecration = 565, sotc = 160 },
+    cost = { soc = 210, sor = 200, holyStrike = 20, how = 425, consecration = 565, sotc = 160, shock = 325 },
     judgementCostPct = 0.06,   -- of base mana
     benedictionPerRank = 0.02, holyConduitPerRank = 0.2, sanctifiedPerRank = 0.2,
     fightLength = 120,
@@ -100,7 +104,7 @@ function Model.DefaultState()
     return {
         level = 60, target = 60, charLevel = 60, mobLevel = 60,
         ap = 1100, crit = 18, hit = 3, wskill = 300, wdps = 60, speed = 3.6,
-        sp = 60, spcrit = 8, spellhit = 0,
+        sp = 60, heal = 60, spcrit = 8, spellhit = 0,
         str = 200, agi = 80, int = 150, spi = 80, sta = 180,
         mana = 3500, baseMana = 1512, regen = 2,
         hp = 4500, armor = 4500, defense = 300, dodge = 5, parry = 5,
@@ -138,26 +142,27 @@ end
 
 -- Mana over the fight. r holds what each part of the rotation costs per
 -- second when cast on cooldown: judge (net of Sanctified Judgement, can be
--- negative), hs, seals (the Unsealed Wrath twist), how (execute phase only),
--- cons (Consecration, cast only with 10% mana or more). gain = regen.
+-- negative), hs, seals (the Unsealed Wrath twist), shock (Holy Shock, the
+-- Shockadin row; optional), how (execute phase only), cons (Consecration,
+-- cast only with 10% mana or more). gain = regen.
 -- The fight is cut in stretches where the rates hold: everything cast, no
 -- Consecration (under 10%), and out of mana, where the rotation casts in its
--- priority order what the regen pays for: Judgement, Holy Strike, then the
--- seal twist (Hammer of Wrath needs a mana pool it never gets back).
+-- priority order what the regen pays for: Judgement, Holy Strike, the seal
+-- twist, then Holy Shock (Hammer of Wrath needs a mana pool it never gets back).
 -- Returns the share of the fight each part is cast (how: of the execute).
 function Model.ManaShares(T, M, start, gain, r, execShare)
     local te = T * (1 - execShare)
     local thr = K.consMinMana * M
     local eps = 1e-9
     local t, m = 0, math.max(0, M - start)
-    local acc = { judge = 0, hs = 0, seals = 0, how = 0, cons = 0 }
+    local acc = { judge = 0, hs = 0, seals = 0, shock = 0, how = 0, cons = 0 }
     for _ = 1, 64 do
         if t >= T - eps then break end
         local isEx = t >= te - eps
         local how = isEx and r.how or 0
-        local core = r.judge + r.hs + r.seals + how
+        local core = r.judge + r.hs + r.seals + (r.shock or 0) + how
         local tEnd = isEx and T or te
-        local sh = { judge = 1, hs = 1, seals = 1, how = 1, cons = 0 }
+        local sh = { judge = 1, hs = 1, seals = 1, shock = 1, how = 1, cons = 0 }
         local net, dt = 0, tEnd - t
         if m > thr + eps then
             sh.cons, net = 1, gain - core - r.cons
@@ -181,8 +186,8 @@ function Model.ManaShares(T, M, start, gain, r, execShare)
         else
             sh.how = 0
             local left = gain
-            for _, k in ipairs({ "judge", "hs", "seals" }) do
-                local c = r[k]
+            for _, k in ipairs({ "judge", "hs", "seals", "shock" }) do
+                local c = r[k] or 0
                 if c <= 0 then left = left - c
                 else
                     sh[k] = math.min(1, math.max(0, left) / c)
@@ -208,14 +213,12 @@ end
 -- Scenario fields (see Profile): st.jotc (Judgement of the Crusader, Holy
 -- damage taken), st.windfuryAP (Windfury Totem up), st.jowMana (Judgement of
 -- Wisdom up), st.targetArmor (the target's armor after debuffs).
-local function dpsCore(st)
-    local f = st.fight or Model.DEFAULT_FIGHT
-    local t = st.talents or {}
+-- Melee attack table (vanilla rules) against st.target, white swings
+-- included. Shared with the Holy model (HolyModel.lua).
+function Model.MeleeTable(st)
     local level = st.level or 60
     local target = st.target or level
     local skill = st.wskill or level * 5
-
-    -- Melee attack table (vanilla rules).
     local d = math.max(0, target * 5 - skill)
     -- 8% vs a level 63 boss: Forever's hit cap is 8% (no hidden extra 1%).
     local miss = 5 + d * (d > 10 and 0.2 or 0.1)
@@ -227,20 +230,36 @@ local function dpsCore(st)
     if target < level then glance = 0 end
     local glanceLow = clamp(1.3 - 0.05 * d, 0.01, 0.91)
     local glanceHigh = clamp(1.2 - 0.03 * d, 0.2, 0.99)
-    local glanceMult = (glanceLow + glanceHigh) / 2
     local crit = math.max(0, (st.crit or 0) - (d > 10 and 0.2 * d or 0.04 * d)) / 100
-
     local landed = math.max(0, 1 - miss - dodge)
-    local whiteCrit = math.min(crit, math.max(0, landed - glance))
-    local specialCrit = math.min(crit, landed)
-
     -- Armor of the target, on Physical hits only.
     local armor = math.max(0, st.targetArmor or 0)
-    local physical = 1 - armor / (armor + 400 + 85 * level)
-
     local speed = (st.speed and st.speed > 0) and st.speed or 3.6
-    local swing = ((st.wdps or 0) + (st.ap or 0) / 14) * speed
-    local white = swing / speed * (glance * glanceMult + whiteCrit * 2 + (landed - glance - whiteCrit)) * physical
+    local m = {
+        level = level, target = target, miss = miss, dodge = dodge, glance = glance,
+        glanceMult = (glanceLow + glanceHigh) / 2, crit = crit, landed = landed,
+        whiteCrit = math.min(crit, math.max(0, landed - glance)), specialCrit = math.min(crit, landed),
+        physical = 1 - armor / (armor + 400 + 85 * level), speed = speed,
+        swing = ((st.wdps or 0) + (st.ap or 0) / 14) * speed,
+    }
+    m.white = m.swing / speed * (m.glance * m.glanceMult + m.whiteCrit * 2 + (landed - m.glance - m.whiteCrit)) * m.physical
+    -- Spell hit table (Consecration, Holy Shock): 17% miss vs a level 63 boss.
+    local spellMissBase = ({ [0] = 4, 5, 6, 17 })[clamp(target - level, 0, 3)]
+        + math.max(0, target - level - 3) * 11
+    m.spellHit = 1 - math.max(1, spellMissBase - (st.spellhit or 0)) / 100
+    m.spellCrit = math.max(0, st.spcrit or 0) / 100
+    return m
+end
+
+local function dpsCore(st)
+    local f = st.fight or Model.DEFAULT_FIGHT
+    local t = st.talents or {}
+    local level = st.level or 60
+    local target = st.target or level
+
+    local tb = Model.MeleeTable(st)
+    local miss, crit, landed, whiteCrit = tb.miss, tb.crit, tb.landed, tb.whiteCrit
+    local specialCrit, physical, speed, swing, white = tb.specialCrit, tb.physical, tb.speed, tb.swing, tb.white
 
     -- Spell numbers read from the tooltips win over the constants.
     local S = st.spells or {}
@@ -287,10 +306,7 @@ local function dpsCore(st)
     local sor = 2 * sorPerSec * ((val("sor", "base", K.sorPerSpeed * speed) + K.sorCoef * sp) * seals + K.sorCoef * jb)
 
     -- Spell hit table (Consecration).
-    local spellMissBase = ({ [0] = 4, 5, 6, 17 })[clamp(target - level, 0, 3)]
-        + math.max(0, target - level - 3) * 11
-    local sHit = 1 - math.max(1, spellMissBase - (st.spellhit or 0)) / 100
-    local spcrit = math.max(0, st.spcrit or 0) / 100
+    local sHit, spcrit = tb.spellHit, tb.spellCrit
     -- Judgement of Command: melee table, never dodged (no active defense).
     local joc = ((val("soc", "base", K.jocBase) + K.jocCoef * sp) * seals + K.jocCoef * jb) * jHit * (1 + crit) / judge
     -- Holy Strike: a melee special (miss/dodge, melee crit x2), on cooldown.
@@ -312,6 +328,16 @@ local function dpsCore(st)
     local useCons = known("consecration") and level >= K.consLevel
     local consAll = useCons and (val("consecration", "tick", K.consTick) + K.consCoef * (sp + jb))
         * sHit * (1 + spcrit * (K.spellCritMult - 1)) or 0
+    -- Holy Shock (Shockadin): on cooldown, after Holy Strike. Divine Favor is
+    -- cast when Holy Shock is ready: one sure crit every 2 min.
+    local useShock = (t.holyShock or 0) > 0
+    local shockCD = K.shockCD
+    local shockCrit = spcrit
+    if useShock and (t.divineFavor or 0) > 0 then
+        shockCrit = shockCrit + (1 - shockCrit) * math.min(1, shockCD / K.divineFavorCD)
+    end
+    local shockAll = useShock and (K.shockBase + K.shockCoef * (sp + jb)) * sHit
+        * (1 + shockCrit * (K.spellCritMult - 1)) / shockCD or 0
 
     -- Mana: what each part of the rotation costs per second, and what comes in.
     local bene = 1 - (t.benediction or 0) * K.benedictionPerRank
@@ -327,16 +353,18 @@ local function dpsCore(st)
         seals = sealCost / cycleSec,
         how = useHoW and cost("how") * conduit / howCD or 0,
         cons = useCons and cost("consecration") * bene * conduit / K.consCD or 0,
+        shock = useShock and (K.cost.shock / shockCD
+            + ((t.divineFavor or 0) > 0 and K.divineFavorCostPct * (st.baseMana or 0) / K.divineFavorCD or 0)) or 0,
     }
     -- Judgement of Wisdom: from the hits of the full rotation (close enough).
     local gain = math.max(0, st.regen or 0)
     if (st.jowMana or 0) > 0 then
         local hitsPerSec = landed / speed + wfPerSec * landed + (swingProcs * uwShare + storedPerSec) * landed
-            + jHit / judge + (useHS and landed / hsCD or 0)
+            + jHit / judge + (useHS and landed / hsCD or 0) + (useShock and sHit / shockCD or 0)
         gain = gain + K.jowChance * hitsPerSec * st.jowMana
     end
     local T = f.length or K.fightLength
-    local a = { judge = 1, hs = 1, seals = 1, how = 1, cons = useCons and 1 or 0 }
+    local a = { judge = 1, hs = 1, seals = 1, shock = 1, how = 1, cons = useCons and 1 or 0 }
     if (st.mana or 0) > 0 then
         a = Model.ManaShares(T, st.mana, jb > 0 and cost("sotc") * bene or 0, gain, r, exec)
     end
@@ -348,6 +376,7 @@ local function dpsCore(st)
     joc, hs = joc * a.judge, hs * a.hs
     local how = howAll * exec * a.how
     local cons = consAll * a.cons
+    local shock = shockAll * a.shock
 
     -- Vengeance: every non-periodic hit above can crit and refresh the buff.
     local dur = K.vengeanceDuration
@@ -359,18 +388,19 @@ local function dpsCore(st)
         { dur / judge * a.judge, jHit * crit },
         { useHS and dur / hsCD * a.hs or 0, specialCrit },
         { useHoW and exec * a.how * dur / howCD or 0, (1 - miss) * crit },
+        { useShock and dur / shockCD * a.shock or 0, sHit * shockCrit },
     }
     local n, pc = 0, 0
     for _, e in ipairs(events) do n, pc = n + e[1], pc + e[1] * e[2] end
     local stacks = n > 0 and Model.VengeanceStacks(pc / n, n) or 0
     local veng = (t.vengeance or 0) * K.vengeancePerRank / 100 * stacks
 
-    local raw = white + wf + soc + sor + joc + hs + how + cons
+    local raw = white + wf + soc + sor + joc + hs + how + cons + shock
     -- Two-Handed Weapon Specialization: every hit above is Physical or Holy.
     local twoHand = 1 + (t.twoHandSpec or 0) * K.twoHandSpecPerRank
     return raw * (1 + veng) * twoHand, {
         white = white, windfury = wf, soc = soc, sor = sor, joc = joc, holyStrike = hs, how = how,
-        consecration = cons, vengeance = veng, stacks = stacks, miss = miss, spellMiss = 1 - sHit,
+        consecration = cons, holyShock = shock, vengeance = veng, stacks = stacks, miss = miss, spellMiss = 1 - sHit,
         shares = a, mult = (1 + veng) * twoHand,
         -- landed melee hits per second that can trigger a weapon proc
         procHits = landed / speed + wfPerSec * landed + (useHS and landed / hsCD * a.hs or 0)
@@ -460,8 +490,20 @@ function Model.Apply(st, d, sign)
         end
     end
     n.mana = (st.mana or 0) + int * K.manaPerInt + g("mana")
+    -- Healing power: "healing" lines and "damage and healing" lines.
+    n.heal = (st.heal or 0) + g("heal") + g("spboth")
+    -- In-combat regen: mp5, and the share of Spirit regen that goes on while
+    -- casting (st.spiritCast: Reverence for Holy, 0 for Ret).
     n.regen = (st.regen or 0) + g("mp5") / 5
+        + (st.spiritCast or 0) * (Model.SpiritRegen(n.spi) - Model.SpiritRegen(st.spi or 0))
     return n
+end
+
+-- Forever's Spirit regen, mana per second: 1/4 per point for the first 50
+-- Spirit, 1/8 per point above (WoWSims Forever's mana.go).
+function Model.SpiritRegen(spi)
+    spi = math.max(0, spi or 0)
+    return 0.25 * math.min(spi, 50) + 0.125 * math.max(spi - 50, 0)
 end
 
 -- Blessing of Kings: every primary stat x(1 + pct). It multiplies with

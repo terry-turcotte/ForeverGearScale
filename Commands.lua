@@ -36,9 +36,9 @@ function Commands.ParseImport(str)
 end
 
 local function help()
-    say("commands (Retribution Paladin):")
+    say("commands (Paladin: Holy healing, Holy DPS, Shockadin DPS, Retribution DPS):")
     print("  /fgs status — character stats read, the model's DPS and Vengeance uptime")
-    print("  /fgs weights — points per stat, live from your stats (1 AP = 5, * = pinned by you)")
+    print("  /fgs weights — points per stat, live from your stats: Ret (1 AP = 5, * = pinned by you), Holy healing (1 healing = 1), Holy DPS (1 spell damage = 1)")
     print("  /fgs weight <stat> <points> — pin one stat's weight (no longer live)")
     print("  /fgs unpin <stat> — let that stat follow the model again")
     print("  /fgs set target||judge||execute <value> — mob level (default: yours), sec between Judgements, execute share (0-1)")
@@ -50,6 +50,9 @@ local function help()
     print("  /fgs reset — unpin everything, default fight and talent settings")
     print("  /fgs export — print the weights as a string; /fgs import <string> to pin them")
     print("  /fgs spells — Hammer of Wrath, Holy Strike, Seal of Command numbers read from your spellbook")
+    print("  /fgs set oath <0-1> — Holy: share of Holy Light / Flash of Light cast on your Oath of Light target (default 0.1)")
+    print("  /fgs holy on||off — show or hide the Holy rows (healing and Holy DPS)")
+    print("  /fgs shock on||off — show or hide the Shockadin DPS row (21/0/30)")
     print("  /fgs eh on||off — show or hide the Effective health line")
     print("  /fgs on||off — show or hide the tooltip lines")
 end
@@ -70,14 +73,14 @@ function handlers.status()
     local p = profileOrSay()
     if not p then return end
     local st, t = p.state, p.state.talents
-    say(string.format("Retribution · %d sec fight · own buffs %.0f DPS vs a mob %s · raid buffs %.0f DPS vs a level 63 boss%s",
-        st.fight.length or 120, p.dps,
+    say(string.format("Retribution %s · %d sec fight · own buffs %.0f DPS vs a mob %s · raid buffs %.0f DPS vs a level 63 boss%s",
+        NS.BUILD.name, st.fight.length or 120, p.dps,
         st.target == st.level and "of your level" or string.format("%+d levels from you", st.target - st.level),
         p.raid and p.raid.dps or 0, p.overridden and " · some weights pinned" or ""))
     local names = {}
     for _, b in ipairs(p.activeBuffs or {}) do names[#names + 1] = b.key end
     print("  buffs on you now (taken off first): " .. (#names > 0 and table.concat(names, ", ") or "none"))
-    for _, sc in ipairs(p.scenarios or {}) do
+    for _, sc in ipairs({ p.own, p.raid }) do
         local a = sc.parts.shares or {}
         print(string.format("  %s: %d mana, %.1f mana/sec · cast share: seals %d%% · Consecration %d%% · Hammer %d%% · target armor %d",
             sc.label, math.floor(sc.state.mana or 0), sc.state.regen or 0, math.floor((a.seals or 1) * 100 + 0.5),
@@ -123,11 +126,33 @@ function handlers.status()
     local x = p.parts
     print(string.format("  melee miss %.1f%% · spell miss %.0f%% · Vengeance %.1f stacks avg (+%.1f%% damage)",
         x.miss * 100, x.spellMiss * 100, x.stacks, x.vengeance * 100))
-    for _, sc in ipairs(p.scenarios or { p }) do
+    for _, sc in ipairs({ p.own, p.raid }) do
         local y, m = sc.parts, sc.parts.mult or 1
         print(string.format("  DPS (%s): white %.0f · Windfury %.0f · Seal of Command %.0f · Righteousness %.0f · Holy Strike %.0f · Judgement %.0f · Hammer %.0f · Consecration %.0f",
             sc.label or "", y.white * m, (y.windfury or 0) * m, y.soc * m, y.sor * m, y.holyStrike * m, y.joc * m,
             y.how * m, (y.consecration or 0) * m))
+    end
+    if p.holyHeal then
+        local h, hs = p.holyHeal, p.holyHeal.state
+        local x, tm = h.parts.parts, h.parts.time
+        print(string.format("  Holy %s (raid buffs, %d sec): %.0f healing per sec · healing power %d · spell crit %.2f%% · %d mana, %.1f mana/sec while casting",
+            NS.BUILD_HOLY.name, hs.fight.length or 120, h.value, hs.heal or 0, hs.spcrit or 0, math.floor(hs.mana or 0), hs.regen or 0))
+        print(string.format("    Holy Light %.0f · Flash of Light %.0f · Holy Shock %.0f · Light's Vigil %.0f · Divine Favor %.0f · Infusion of Light %d%% up",
+            x.holyLight, x.flash, x.holyShock, x.lightsVigil, x.divineFavor, math.floor(h.parts.infusion * 100 + 0.5)))
+        print(string.format("    time above 80%% mana %d%% · 50-80%% %d%% · under 50%% %d%% · out of mana %d%% · Oath target gets %d%% of Holy Light / Flash",
+            math.floor(tm[1] * 100 + 0.5), math.floor(tm[2] * 100 + 0.5), math.floor(tm[3] * 100 + 0.5), math.floor(tm[4] * 100 + 0.5),
+            math.floor((hs.fight.oath or NS.Holy.CONST.oathShare) * 100 + 0.5)))
+        local d = p.holyDps.parts
+        print(string.format("  Holy DPS (raid buffs) %.0f: white %.0f · Righteousness %.0f · Judgement %.0f · Holy Shock %.0f · Holy Strike %.0f · Hammer %.0f · Consecration %.0f · spell miss %.0f%%",
+            p.holyDps.value, d.white, d.sor, d.jor, d.holyShock, d.holyStrike, d.how, d.consecration, d.spellMiss * 100))
+    end
+    if p.shock then
+        local y, m2, a = p.shock.parts, p.shock.parts.mult or 1, p.shock.parts.shares or {}
+        print(string.format("  Shockadin %s DPS (raid buffs) %.0f: white %.0f · Windfury %.0f · Seal of Command %.0f · Holy Shock %.0f · Judgement %.0f · Holy Strike %.0f · Hammer %.0f · Consecration %.0f",
+            NS.BUILD_SHOCK.name, p.shock.value, y.white * m2, (y.windfury or 0) * m2, y.soc * m2, (y.holyShock or 0) * m2,
+            y.joc * m2, y.holyStrike * m2, y.how * m2, (y.consecration or 0) * m2))
+        print(string.format("    Holy Shock cast %d%% of its cooldowns · Vengeance %.1f stacks · spell miss %.0f%% · %d mana, %.1f mana/sec",
+            math.floor((a.shock or 1) * 100 + 0.5), y.stacks, y.spellMiss * 100, math.floor(p.shock.state.mana or 0), p.shock.state.regen or 0))
     end
     local e = p.ehParts
     local m = e.table
@@ -143,12 +168,30 @@ end
 function handlers.weights()
     local p = profileOrSay()
     if not p then return end
-    say("DPS points per stat (1 AP = 5 pts), own buffs / raid buffs:")
+    say("Ret DPS points per stat (1 AP = 5 pts), own buffs / raid buffs:")
     local raid = p.raid and p.raid.weights or {}
     for _, s in ipairs(NS.STATS) do
         local w = p.weights[s.id]
         if w and w ~= 0 or p.pinned[s.id] then
             print(string.format("  %s%-9s %s: %s / %s", p.pinned[s.id] and "*" or " ", s.id, s.name, fmtW(w), fmtW(raid[s.id] or 0)))
+        end
+    end
+    if p.holyHeal then
+        local hw, dw = p.holyHeal.weights, p.holyDps.weights
+        say(string.format("Holy (%s, raid buffs): healing points per stat (1 healing power = 1) / Holy DPS points (1 spell damage = 1):",
+            NS.BUILD_HOLY.name))
+        for _, s in ipairs(NS.STATS) do
+            local a, b = hw[s.id], dw[s.id]
+            if (a and a ~= 0) or (b and b ~= 0) then
+                print(string.format("   %-9s %s: %s / %s", s.id, s.name, a and fmtW(a) or "-", b and fmtW(b) or "-"))
+            end
+        end
+    end
+    if p.shock then
+        say("Shockadin (" .. NS.BUILD_SHOCK.name .. ", raid buffs) DPS points per stat (1 AP = 5 pts):")
+        for _, s in ipairs(NS.STATS) do
+            local w = p.shock.weights[s.id]
+            if w and w ~= 0 then print(string.format("   %-9s %s: %s", s.id, s.name, fmtW(w))) end
         end
     end
     say(string.format("Effective health per stat (raw EH, at %.0f EH):", p.eh))
@@ -174,7 +217,7 @@ function handlers.unpin(arg)
     changed(); say(NS.STAT_BY_ID[arg].name .. " follows the model again.")
 end
 
-local FIGHT = { target = { 1, 83 }, judge = { 1, 60 }, execute = { 0, 1 }, uwstacks = { 1, 3 } }
+local FIGHT = { target = { 1, 83 }, judge = { 1, 60 }, execute = { 0, 1 }, uwstacks = { 1, 3 }, oath = { 0, 1 } }
 local TALENT = { vengeance = "vengeance", champion = "champion", arbiter = "sacredArbiter",
     unsealed = "unsealedWrath", divinestrength = "divineStrength", divineintellect = "divineIntellect",
     improvedseals = "improvedSeals", precision = "precision", holyconduit = "holyConduit",
@@ -193,7 +236,7 @@ function handlers.set(arg)
         elseif n and n >= 0 and n <= (NS.BUILD.maxRank[TALENT[key]] or 1) then NS.db.talents[TALENT[key]] = n
         else return say(string.format("%s must be a rank from 0 to %d, or auto", key, NS.BUILD.maxRank[TALENT[key]] or 1)) end
     else
-        return say("usage: /fgs set target||judge||execute||uwstacks||holystrike <value> or /fgs set <talent> <rank> (see /fgs build)")
+        return say("usage: /fgs set target||judge||execute||uwstacks||oath||holystrike <value> or /fgs set <talent> <rank> (see /fgs build)")
     end
     changed(); handlers.status()
 end
@@ -224,6 +267,20 @@ function handlers.eh(arg)
     say("Effective health line " .. (NS.db.showEH and "on" or "off") .. ".")
 end
 
+function handlers.holy(arg)
+    arg = (arg or ""):lower()
+    if arg == "on" then NS.db.showHoly = true elseif arg == "off" then NS.db.showHoly = false
+    else NS.db.showHoly = not NS.db.showHoly end
+    changed(); say("Holy rows (healing and Holy DPS) " .. (NS.db.showHoly and "on" or "off") .. ".")
+end
+
+function handlers.shock(arg)
+    arg = (arg or ""):lower()
+    if arg == "on" then NS.db.showShock = true elseif arg == "off" then NS.db.showShock = false
+    else NS.db.showShock = not NS.db.showShock end
+    changed(); say("Shockadin row " .. (NS.db.showShock and "on" or "off") .. ".")
+end
+
 function handlers.on() NS.db.enabled = true; say("on.") end
 function handlers.off() NS.db.enabled = false; say("off.") end
 -- Raw talent API dump, to check talent reading on a client we can't test.
@@ -246,6 +303,20 @@ function handlers.build()
         print(string.format("  %s%s %d/%d — %s", t[key] and "*" or " ", label, rank, B.maxRank[key], B.effect[key]))
     end
     print("  change one: /fgs set <talent> <rank>, e.g. /fgs set improvedseals 3 (auto = back to the build)")
+    local H = NS.BUILD_HOLY
+    say("Holy rows: talent build " .. H.name .. " (WoWSims Forever's Holy preset, fixed):")
+    for _, e in ipairs(H.order) do
+        local key, label = e[1], e[2]
+        local fx = H.effect[key]
+        print(string.format("  %s %d/%d%s", label, H.talents[key], H.maxRank[key], fx ~= "" and (" — " .. fx) or " — not in the model"))
+    end
+    local Sh = NS.BUILD_SHOCK
+    say("Shockadin row: talent build " .. Sh.name .. " (WoWSims Forever's Holy Shock preset, fixed):")
+    for _, e in ipairs(Sh.order) do
+        local key, label = e[1], e[2]
+        local fx = Sh.effect[key]
+        print(string.format("  %s %d/%d%s", label, Sh.talents[key], Sh.maxRank[key], fx ~= "" and (" — " .. fx) or " — not in the model"))
+    end
 end
 handlers.talents = handlers.build
 
