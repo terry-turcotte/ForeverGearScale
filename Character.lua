@@ -79,7 +79,10 @@ local function mainHand()
     local procs = {}
     local id = NS.ItemStats.ItemID(link)
     if id and NS.PROCS["proc" .. id] then procs["proc" .. id] = 1 end
-    return stats and stats.wdps, stats and stats.speed, procs
+    local loc = C.GetEquipLoc(link)
+    local twoHand
+    if loc then twoHand = loc == "INVTYPE_2HWEAPON" end
+    return stats and stats.wdps, stats and stats.speed, procs, twoHand
 end
 
 -- Reads every number the model needs. Returns state, list of estimated fields.
@@ -105,6 +108,7 @@ function Character.Read(fight, overrides)
     set("spellhit", call(GetSpellHitModifier) or (GetSpellHitModifier and 0))
     set("spcrit", call(GetSpellCritChance, 2))           -- 2 = Holy
     set("sp", call(GetSpellBonusDamage, 2))
+    set("heal", call(GetSpellBonusHealing))              -- healing power (Holy rows)
     set("speed", (call(UnitAttackSpeed, "player")))
     -- We play a level 60, so the base skill is 300 whatever your level; only
     -- the bonus (gear, racial) is read.
@@ -117,8 +121,11 @@ function Character.Read(fight, overrides)
         set(field, eff)
     end
     set("mana", call(UnitPowerMax, "player", 0))
-    local _, casting = call(GetManaRegen)
+    local notCasting, casting = call(GetManaRegen)
     set("regen", casting)
+    -- Regen while not casting: tells the Holy rows how much Spirit regen the
+    -- casting regen already holds (see HolyModel's Holy.State).
+    st.regenBase = num(notCasting)
     -- Base mana: max mana less what Intellect gives (the first 20 give 1 each).
     local int = st.int or 0
     local base = (st.mana or 0) - math.min(int, 20) - 15 * math.max(0, int - 20)
@@ -145,9 +152,10 @@ function Character.Read(fight, overrides)
     end
     st.exp = exp
 
-    local wdps, wspeed, procs = mainHand()
+    local wdps, wspeed, procs, twoHand = mainHand()
     st.procs = procs or {}
     st.wspeed = wspeed
+    st.twoHand = twoHand
     if not wdps then
         -- No readable weapon: back out weapon DPS from the damage on the sheet.
         local lo, hi = call(UnitDamage, "player")
@@ -169,6 +177,7 @@ function Character.Read(fight, overrides)
         judge = fight.judge,   -- nil: on cooldown (Improved Judgement)
         execute = fight.execute or NS.Model.DEFAULT_FIGHT.execute,
         uwStacks = fight.uwstacks or NS.Model.DEFAULT_FIGHT.uwStacks,
+        oath = fight.oath,     -- Holy: share of Holy Light / Flash of Light on the Oath target
         length = NS.Model.DEFAULT_FIGHT.length,
     }
     -- The mob: your own level unless you set one. Effective health uses its

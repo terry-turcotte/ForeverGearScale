@@ -1,7 +1,7 @@
 -- Tooltip.lua
 -- The event from the sketch: an item tooltip is shown. We find what the player
--- wears in that slot, score both items with the live Ret weights, and add the
--- result to the tooltip.
+-- wears in that slot, score both items on each row (Holy healing, Holy DPS,
+-- Ret DPS own and raid buffs), and add the result to the tooltip.
 
 local _, NS = ...
 local C = NS.Compat
@@ -104,23 +104,31 @@ local function ehResult(profile, equipped, candidate, isEquipped)
     return res
 end
 
--- One DPS row per scenario (own buffs, raid buffs). rows[i] = { sc, res, gain }.
-local function dpsRows(tt, rows, label, isEquipped)
+local HEAL_COLOR = "|cff8fe38f"
+local SPEC_NAME = { holy = "Holy", ret = "Ret" }
+
+-- One line per row: Holy healing, Holy DPS, Ret DPS own buffs, Ret DPS raid
+-- buffs. rows[i] = { sc, res, gain, label }. The slot compared against is
+-- named on the first row, and on any row whose best slot is another one.
+local function dpsRows(tt, rows, isEquipped)
+    local first = rows[1] and rows[1].label
     for i, r in ipairs(rows) do
-        local name = "  " .. DPS_COLOR .. "DPS|r " .. GREY .. r.sc.label .. "|r"
-        if i == 1 and label then name = name .. GREY .. "  vs " .. label .. "|r" end
+        local sc = r.sc
+        local kind = sc.kind == "heal" and (HEAL_COLOR .. "Heal|r") or (DPS_COLOR .. "DPS|r")
+        local name = "  " .. kind .. " " .. (SPEC_NAME[sc.spec] or "") .. " " .. GREY .. sc.label .. "|r"
+        if r.label and (i == 1 or r.label ~= first) then name = name .. GREY .. "  vs " .. r.label .. "|r" end
         local c = isEquipped and { 1, 1, 1 } or COLOR[r.res.status]
-        tt:AddDoubleLine(name, fmtDps(r.gain, r.sc.dps), 1, 1, 1, c[1], c[2], c[3])
+        tt:AddDoubleLine(name, fmtDps(r.gain, sc.value or sc.dps), 1, 1, 1, c[1], c[2], c[3])
     end
 end
 
-local function render(tt, profile, rows, label, missCount, isEquipped, eh)
+local function render(tt, profile, rows, missCount, isEquipped, eh)
     addSpacer(tt)
     local header = GOLD .. "Gear Scale|r " .. GREY .. "· " .. (profile.specName or "?") .. "|r"
     local fight = string.format("%d sec fight", (profile.state.fight and profile.state.fight.length) or 120)
     if isEquipped then
         tt:AddDoubleLine(header, GREY .. "Equipped · " .. fight .. "|r")
-        dpsRows(tt, rows, nil, true)
+        dpsRows(tt, rows, true)
         if eh then
             tt:AddDoubleLine("  " .. EH_COLOR .. "Effective health|r", fmtEH(eh.D, profile.eh), 1, 1, 1, 1, 1, 1)
         end
@@ -128,7 +136,7 @@ local function render(tt, profile, rows, label, missCount, isEquipped, eh)
     end
 
     tt:AddDoubleLine(header, GREY .. fight .. "|r")
-    dpsRows(tt, rows, label, false)
+    dpsRows(tt, rows, false)
     if eh then
         local ec = COLOR[eh.status]
         tt:AddDoubleLine("  " .. EH_COLOR .. "Effective health|r " .. GREY .. fmt(eh.A) .. " > " .. fmt(eh.B) .. "|r",
@@ -136,7 +144,12 @@ local function render(tt, profile, rows, label, missCount, isEquipped, eh)
     end
 
     if IsShiftKeyDown() then
+        -- the stats that move the first row most that has any (Holy
+        -- healing when shown, else the next rows)
         local res = rows[1].res
+        for _, r in ipairs(rows) do
+            if #r.res.swings > 0 then res = r.res; break end
+        end
         for n = 1, math.min(4, #res.swings) do
             local s = res.swings[n]
             local sc = COLOR[s.c > 0 and "gain" or (s.c < 0 and "loss" or "even")]
@@ -197,7 +210,7 @@ local function onItemTooltip(tt)
     for _, o in ipairs(opts) do
         for _, l in ipairs(o.links) do
             if ItemStats.Key(l) == key then
-                render(tt, profile, scenarioRows(profile, nil, candidate, true), nil, 0, true,
+                render(tt, profile, scenarioRows(profile, nil, candidate, true), 0, true,
                     ehResult(profile, {}, candidate, true))
                 tt:Show()
                 return
@@ -205,18 +218,34 @@ local function onItemTooltip(tt)
         end
     end
 
-    -- Otherwise compare against each slot it could replace; keep the best
-    -- (by the own-buffs scenario: the levelling one).
-    local best, bestLabel, bestEq
+    -- Otherwise compare against each slot it could replace; each row keeps
+    -- its own best slot (a ring can be better for Holy in one slot and for
+    -- Ret in the other). Effective health goes with the first row's slot.
+    -- A tie (an item with nothing for that row) goes to the slot the rows
+    -- gain most in, all together.
+    local best, firstEq
     for _, o in ipairs(opts) do
         local eq = ItemStats.Sum(o.links)
         if eq then
             local rows = scenarioRows(profile, eq, candidate, false)
-            if not best or rows[1].res.D > best[1].res.D then best, bestLabel, bestEq = rows, o.label, eq end
+            local total = 0
+            for _, r in ipairs(rows) do
+                local v = r.sc.value or r.sc.dps
+                if v and v > 0 then total = total + r.gain / v end
+            end
+            best = best or {}
+            for i, r in ipairs(rows) do
+                r.label, r.total = o.label, total
+                local b = best[i]
+                if not b or r.res.D > b.res.D + 1e-9 or (math.abs(r.res.D - b.res.D) <= 1e-9 and total > b.total) then
+                    best[i] = r
+                    if i == 1 then firstEq = eq end
+                end
+            end
         end
     end
     if not best then return end
-    render(tt, profile, best, bestLabel, #candMiss, false, ehResult(profile, bestEq, candidate, false))
+    render(tt, profile, best, #candMiss, false, ehResult(profile, firstEq, candidate, false))
     tt:Show()   -- resize to fit the new lines
 end
 

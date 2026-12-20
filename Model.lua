@@ -100,7 +100,7 @@ function Model.DefaultState()
     return {
         level = 60, target = 60, charLevel = 60, mobLevel = 60,
         ap = 1100, crit = 18, hit = 3, wskill = 300, wdps = 60, speed = 3.6,
-        sp = 60, spcrit = 8, spellhit = 0,
+        sp = 60, heal = 60, spcrit = 8, spellhit = 0,
         str = 200, agi = 80, int = 150, spi = 80, sta = 180,
         mana = 3500, baseMana = 1512, regen = 2,
         hp = 4500, armor = 4500, defense = 300, dodge = 5, parry = 5,
@@ -208,14 +208,12 @@ end
 -- Scenario fields (see Profile): st.jotc (Judgement of the Crusader, Holy
 -- damage taken), st.windfuryAP (Windfury Totem up), st.jowMana (Judgement of
 -- Wisdom up), st.targetArmor (the target's armor after debuffs).
-local function dpsCore(st)
-    local f = st.fight or Model.DEFAULT_FIGHT
-    local t = st.talents or {}
+-- Melee attack table (vanilla rules) against st.target, white swings
+-- included. Shared with the Holy model (HolyModel.lua).
+function Model.MeleeTable(st)
     local level = st.level or 60
     local target = st.target or level
     local skill = st.wskill or level * 5
-
-    -- Melee attack table (vanilla rules).
     local d = math.max(0, target * 5 - skill)
     -- 8% vs a level 63 boss: Forever's hit cap is 8% (no hidden extra 1%).
     local miss = 5 + d * (d > 10 and 0.2 or 0.1)
@@ -227,20 +225,36 @@ local function dpsCore(st)
     if target < level then glance = 0 end
     local glanceLow = clamp(1.3 - 0.05 * d, 0.01, 0.91)
     local glanceHigh = clamp(1.2 - 0.03 * d, 0.2, 0.99)
-    local glanceMult = (glanceLow + glanceHigh) / 2
     local crit = math.max(0, (st.crit or 0) - (d > 10 and 0.2 * d or 0.04 * d)) / 100
-
     local landed = math.max(0, 1 - miss - dodge)
-    local whiteCrit = math.min(crit, math.max(0, landed - glance))
-    local specialCrit = math.min(crit, landed)
-
     -- Armor of the target, on Physical hits only.
     local armor = math.max(0, st.targetArmor or 0)
-    local physical = 1 - armor / (armor + 400 + 85 * level)
-
     local speed = (st.speed and st.speed > 0) and st.speed or 3.6
-    local swing = ((st.wdps or 0) + (st.ap or 0) / 14) * speed
-    local white = swing / speed * (glance * glanceMult + whiteCrit * 2 + (landed - glance - whiteCrit)) * physical
+    local m = {
+        level = level, target = target, miss = miss, dodge = dodge, glance = glance,
+        glanceMult = (glanceLow + glanceHigh) / 2, crit = crit, landed = landed,
+        whiteCrit = math.min(crit, math.max(0, landed - glance)), specialCrit = math.min(crit, landed),
+        physical = 1 - armor / (armor + 400 + 85 * level), speed = speed,
+        swing = ((st.wdps or 0) + (st.ap or 0) / 14) * speed,
+    }
+    m.white = m.swing / speed * (m.glance * m.glanceMult + m.whiteCrit * 2 + (landed - m.glance - m.whiteCrit)) * m.physical
+    -- Spell hit table (Consecration, Holy Shock): 17% miss vs a level 63 boss.
+    local spellMissBase = ({ [0] = 4, 5, 6, 17 })[clamp(target - level, 0, 3)]
+        + math.max(0, target - level - 3) * 11
+    m.spellHit = 1 - math.max(1, spellMissBase - (st.spellhit or 0)) / 100
+    m.spellCrit = math.max(0, st.spcrit or 0) / 100
+    return m
+end
+
+local function dpsCore(st)
+    local f = st.fight or Model.DEFAULT_FIGHT
+    local t = st.talents or {}
+    local level = st.level or 60
+    local target = st.target or level
+
+    local tb = Model.MeleeTable(st)
+    local miss, crit, landed, whiteCrit = tb.miss, tb.crit, tb.landed, tb.whiteCrit
+    local specialCrit, physical, speed, swing, white = tb.specialCrit, tb.physical, tb.speed, tb.swing, tb.white
 
     -- Spell numbers read from the tooltips win over the constants.
     local S = st.spells or {}
@@ -287,10 +301,7 @@ local function dpsCore(st)
     local sor = 2 * sorPerSec * ((val("sor", "base", K.sorPerSpeed * speed) + K.sorCoef * sp) * seals + K.sorCoef * jb)
 
     -- Spell hit table (Consecration).
-    local spellMissBase = ({ [0] = 4, 5, 6, 17 })[clamp(target - level, 0, 3)]
-        + math.max(0, target - level - 3) * 11
-    local sHit = 1 - math.max(1, spellMissBase - (st.spellhit or 0)) / 100
-    local spcrit = math.max(0, st.spcrit or 0) / 100
+    local sHit, spcrit = tb.spellHit, tb.spellCrit
     -- Judgement of Command: melee table, never dodged (no active defense).
     local joc = ((val("soc", "base", K.jocBase) + K.jocCoef * sp) * seals + K.jocCoef * jb) * jHit * (1 + crit) / judge
     -- Holy Strike: a melee special (miss/dodge, melee crit x2), on cooldown.
@@ -460,8 +471,20 @@ function Model.Apply(st, d, sign)
         end
     end
     n.mana = (st.mana or 0) + int * K.manaPerInt + g("mana")
+    -- Healing power: "healing" lines and "damage and healing" lines.
+    n.heal = (st.heal or 0) + g("heal") + g("spboth")
+    -- In-combat regen: mp5, and the share of Spirit regen that goes on while
+    -- casting (st.spiritCast: Reverence for Holy, 0 for Ret).
     n.regen = (st.regen or 0) + g("mp5") / 5
+        + (st.spiritCast or 0) * (Model.SpiritRegen(n.spi) - Model.SpiritRegen(st.spi or 0))
     return n
+end
+
+-- Forever's Spirit regen, mana per second: 1/4 per point for the first 50
+-- Spirit, 1/8 per point above (WoWSims Forever's mana.go).
+function Model.SpiritRegen(spi)
+    spi = math.max(0, spi or 0)
+    return 0.25 * math.min(spi, 50) + 0.125 * math.max(spi - 50, 0)
 end
 
 -- Blessing of Kings: every primary stat x(1 + pct). It multiplies with

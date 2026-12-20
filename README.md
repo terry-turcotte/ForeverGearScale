@@ -3,26 +3,33 @@
 # Forever Gear Scale
 
 A **WoW Forever** addon that answers "is this piece better for me?" right in the item tooltip.
-It is built for **Retribution Paladins only**. It reads your **character sheet**, assumes a **12/8/31 Seal of Command build at level 60** (Forever's talent API can't be read reliably, so it goes by build), runs a small Ret damage model on that, and tells you how much **DPS** the item you hover would gain or lose against what you wear. Next to DPS it shows a second dimension, **Effective health** (EH): how much raw melee damage a mob of your level has to swing at you, on average, to kill you. Stamina, armor, Agility, defense, dodge, parry and flat health are each worth their EH. DPS is shown twice, for a **120 sec fight** with Consecration in the rotation and your mana counted:
+It is built for **Paladins only**, Holy and Retribution. It reads your **character sheet**, assumes two level-60 builds (Forever's talent API can't be read reliably, so it goes by build): **12/8/31 Seal of Command** for Ret and **35/16/0** for Holy, runs a small model of each on your stats, and tells you how much the item you hover would gain or lose against what you wear. Every row is for a **120 sec fight** with your mana counted. In order:
 
-- **own buffs**: only what a Ret paladin gives itself (Blessing of Might, Judgement of the Crusader), against a **mob of your own level**. This is the levelling row.
-- **raid buffs**: the classic raid buffs (Kings, Might, Wisdom, Battle Shout, Strength of Earth, Grace of Air, Windfury, Mark of the Wild, Arcane Intellect, Leader of the Pack, Mana Spring) and debuffs (Judgement of Wisdom, Sunder Armor, Faerie Fire), against a **level 63 boss**. This is the max-level row.
+- **Heal Holy, raid buffs**: healing per second of a Holy paladin raid healing with WoWSims Forever's Holy rotation (Oath of Light, Light's Vigil, Holy Shock, Divine Favor, Holy Light, Flash of Light). See [The Holy model](#the-holy-model).
+- **DPS Holy, raid buffs**: the same Holy paladin dealing damage to a **level 63 boss**: melee with Seal of Righteousness, Judgement, Holy Shock, Consecration, Holy Strike, Hammer of Wrath.
+- **DPS Ret, own buffs**: only what a Ret paladin gives itself (Blessing of Might, Judgement of the Crusader), against a **mob of your own level**. This is the levelling row.
+- **DPS Ret, raid buffs**: the classic raid buffs (Kings, Might, Wisdom, Battle Shout, Strength of Earth, Grace of Air, Windfury, Mark of the Wild, Arcane Intellect, Leader of the Pack, Mana Spring) and debuffs (Judgement of Wisdom, Sunder Armor, Faerie Fire), against a **level 63 boss**. This is the max-level row.
+
+Both Holy rows use the raid buffs and debuffs above. Last comes a second dimension, **Effective health** (EH): how much raw melee damage a mob of your level has to swing at you, on average, to kill you. Stamina, armor, Agility, defense, dodge, parry and flat health are each worth their EH.
 
 Buffs you have on you when the tooltip is computed are taken off your sheet first, so both rows are the same whatever you are buffed with.
 
-The DPS weights are **live**: they are worked out from your current stats, so they change as you gear. Hit is worth nothing once you are at the cap, crit is worth less once Vengeance never drops, and Intellect is worth more with Champion of the Light. Swaps are scored on the full model, not with linear weights, so a piece that takes you over the hit cap only gets credit for the hit that still counts.
+The weights are **live**: they are worked out from your current stats, so they change as you gear. Hit is worth nothing once you are at the cap, crit is worth less once Vengeance never drops, Intellect is worth more with Champion of the Light, and for Holy, Intellect and mp5 are worth more the sooner you run out of mana. Swaps are scored on the full model, not with linear weights, so a piece that takes you over the hit cap only gets credit for the hit that still counts.
 
 It is the in-game version of the *Gear Scale* web page (Ret Paladin), with the same stat ids, scale and verdict rules. On other classes the addon does nothing.
 
 ```
-Lionheart Helm
+Band of Piety
 ...
-Gear Scale · Retribution
-Gear Scale · Retribution                   120 sec fight
-  DPS own buffs  vs Ring 2                 +1.8%
-  DPS raid buffs                           +1.2%
-  Effective health 548 > 488    -60 EH (-0.6%)
+Gear Scale · Paladin                       120 sec fight
+  Heal Holy raid buffs  vs Ring 2          +5.1%
+  DPS Holy raid buffs                      +1.0%
+  DPS Ret own buffs                        +1.7%
+  DPS Ret raid buffs                       +0.3%
+  Effective health 0 > 300      +300 EH (+3.0%)
 ```
+
+Rings and trinkets: each row compares against the slot where the item does best for that row; the slot is named on the first row, and on any other row that picks a different one.
 
 ## Install
 
@@ -34,17 +41,19 @@ Gear Scale · Retribution                   120 sec fight
 
 | Command | What it does |
 |---|---|
-| `/fgs status` | What was read from your character (AP, crit, hit, weapon, spell damage, mana, regen, health, armor), the buffs taken off, the build used, the DPS of both rows with their split and mana (share of the fight each spell is cast), average Vengeance stacks, and anything it had to guess |
-| `/fgs weights` | DPS points per 1 point of each stat (1 AP = 5), live from your stats, own buffs / raid buffs; `*` marks the ones you pinned. Then the EH each defensive stat adds |
-| `/fgs weight <stat> <points>` | Pins one stat's weight by hand (e.g. `/fgs weight crit 120`). It stops following the model |
+| `/fgs status` | What was read from your character (AP, crit, hit, weapon, spell damage, healing power, mana, regen, health, armor), the buffs taken off, the build used, the DPS of both Ret rows with their split and mana (share of the fight each spell is cast), average Vengeance stacks, the Holy healing per second with its split and the time spent at each mana level, the Holy DPS with its split, and anything it had to guess |
+| `/fgs weights` | Ret DPS points per 1 point of each stat (1 AP = 5), live from your stats, own buffs / raid buffs; `*` marks the ones you pinned. Then the Holy healing points (1 healing power = 1) and Holy DPS points (1 spell damage = 1). Then the EH each defensive stat adds |
+| `/fgs weight <stat> <points>` | Pins one stat's Ret DPS weight by hand (e.g. `/fgs weight crit 120`). It stops following the model. The Holy rows always follow theirs |
 | `/fgs unpin <stat>` | That stat follows the model again |
 | `/fgs set target 33` | Mob level (default: your own level). EH uses that level; the DPS model keeps the level gap (a level 30 vs 33 is played as a 60 vs 63) |
 | `/fgs set judge 9` | Seconds between Judgements of Command (default: on cooldown, 8 sec with Improved Judgement 2/2; `auto` goes back to it) |
 | `/fgs set execute 0.2` | Share of the fight spent under 20% health, where Hammer of Wrath is used (default 0.2) |
-| `/fgs build` | The talent build used (12/8/31), each talent's rank and what it does in the model |
+| `/fgs build` | The talent builds used (Ret 12/8/31, Holy 35/16/0), each talent's rank and what it does in the model |
 | `/fgs set <talent> <rank\|auto>` | Changes one rank of the build: `divinestrength`, `divineintellect`, `improvedseals`, `precision`, `vengeance`, `champion`, `arbiter`, `unsealed` (`auto` = back to the build) |
 | `/fgs set uwstacks 2\|3` | Unsealed Wrath: how many Seal of Command stacks you bank before the Seal of Righteousness swing (default 3). `/fgs status` shows the DPS at 2 and at 3 |
 | `/fgs set holystrike 0\|1` | Takes Holy Strike out of the rotation, or puts it back (default: in) |
+| `/fgs set oath 0.5` | Holy: share of your Holy Light and Flash of Light cast on your Oath of Light target (default 0.1: one raid member in ten; 1 for a tank healer) |
+| `/fgs holy on` / `/fgs holy off` | Shows or hides the two Holy rows (default: on) |
 | `/fgs spells` | The Hammer of Wrath, Holy Strike, Seal of Command, Seal of Righteousness, Consecration and Judgement numbers read from your spellbook (damage, weapon %, cooldown, mana cost), with the tooltip text: paste it in a bug report if a number looks wrong |
 | `/fgs reset` | Unpins everything; fight settings and talents back to the build |
 | `/fgs export` / `/fgs import <string>` | Copy weights as text: `str=10;agi=8.4;crit=166;…`. Imported stats are pinned. Old 3-axis strings (`str=10/0.3/0;…\|prio=…`) still import; only the DPS number is kept |
@@ -69,6 +78,7 @@ Hold **Shift** while hovering to see the 4 stats that move the score most, and h
 | 8 | Offline tests with a stubbed game API + CI | ✅ |
 | 9 | **In-game check on Forever**: verify API names and tooltip text on the live client (talents: the API gave nothing on Forever, so 0.2 goes by build) | ⏳ needs a game client |
 | 10 | **Live DPS weights** from a Ret model (Seal of Command, Holy Strike, Judgement, Hammer of Wrath, Vengeance, Champion of the Light) | ✅ |
+| 10c | **Holy rows**: healing per second (WoWSims Forever's Holy rotation, 35/16/0) and Holy DPS, with live weights | ✅ |
 | 10b | Check the model's spell numbers (Judgement of Command, Holy Strike, Hammer of Wrath) against Forever logs; they are read from spell tooltips since 0.2 | 🔜 |
 | 11 | Settings panel (sliders) instead of slash commands only | 🔜 |
 | 12 | French UI strings (the parser already reads French tooltips) | 🔜 |
@@ -109,11 +119,12 @@ sequenceDiagram
 | `Data/Stats.lua` | Stat ids and names, the same as the web page | no |
 | `Data/Buffs.lua` | **The two DPS rows**: the buffs (spell ids, amounts) of the own-buffs and raid-buffs scenarios, and the boss and mob armor | no |
 | `Data/Procs.lua` | **Weapon procs** the model counts (item and enchant ids, stats, duration, procs per minute) | no |
-| `Data/Build.lua` | **The talent build** (12/8/31): ranks, what each one does, max ranks. The DPS model always plays a level 60, against a mob of its level | no |
+| `Data/Build.lua` | **The talent builds**: Ret 12/8/31 and Holy 35/16/0, with ranks, what each one does, max ranks. The models always play a level 60 | no |
 | `Data/Presets.lua` | **Fallback Ret DPS weights** (`NS.RET`), the web page's numbers, used only for stats the model doesn't cover | no |
-| `Parser.lua` | Tooltip text to stats, English and French. Skips set bonuses, flavor text, *Use:* and *Chance on hit:* (counted as "not scored") | no |
+| `Parser.lua` | Tooltip text to stats, English and French, including Forever's "healing done by up to 35 and damage done by up to 12" lines (two stats). Skips set bonuses, flavor text, *Use:* and *Chance on hit:* (counted as "not scored") | no |
 | `ItemStats.lua` | Link to stats, with a cache. Removes enchants and gems so the equipped piece isn't favoured by its enchant | through Compat |
 | `Model.lua` | **Ret damage model**: attack tables, Seal of Command, Holy Strike, Judgement, Hammer of Wrath, Vengeance stacks. Gives live weights and the exact DPS change of a swap | no |
+| `HolyModel.lua` | **Holy model**: healing per second (WoWSims Forever's Holy rotation, mana by stretches) and Holy DPS (Seal of Righteousness rotation), their live weights and exact swap changes | no |
 | `Character.lua` | Reads the character sheet and spell tooltips into a model state, with the build's talents. Secret or missing values fall back to the last good reading, then defaults | yes |
 | `Scoring.lua` | DPS score, delta, verdict (*Upgrade / Downgrade / Sidegrade*), biggest swings | no |
 | `Profile.lua` | Paladin check, then model weights + the Ret table + your pinned stats | yes |
@@ -121,7 +132,7 @@ sequenceDiagram
 | `Commands.lua` | `/fgs` and import/export | yes |
 | `Core.lua` | SavedVariables (`ForeverGearScaleDB`, migrated from 0.1), event wiring (gear, stats, talent changes, Shift key) | yes |
 
-Logic files (`Parser`, `Model`, `Scoring`, `Data/*`) never touch the game API, so they are tested offline. Every Blizzard call goes through `Compat.lua` or is guarded with `pcall`. If Forever renames something, it fails quietly instead of throwing Lua errors.
+Logic files (`Parser`, `Model`, `HolyModel`, `Scoring`, `Data/*`) never touch the game API, so they are tested offline. Every Blizzard call goes through `Compat.lua` or is guarded with `pcall`. If Forever renames something, it fails quietly instead of throwing Lua errors.
 
 ### Scoring rules
 
@@ -161,6 +172,51 @@ Built-in spell values (`Model.CONST`, used only when the tooltips can't be read)
 
 Checked against WoWSims Forever (its BiS gear and APL, 120 sec fight): own buffs, our model 382 DPS vs the simulator's 364; raid buffs, 713 vs 761. White, Holy Strike, Hammer of Wrath and Consecration are within 10%; Seal of Command and Judgement within about 25%; Seal of Righteousness comes out low (17 vs 29 and 26 vs 39), so weights lean slightly away from it.
 
+### The Holy model
+
+The two Holy rows play a level 60 with WoWSims Forever's Holy preset talents, **35/16/0** (`55320015022101251-503020005001`), on your character sheet with the raid buffs on (Kings, Wisdom, Mark of the Wild, Arcane Intellect, Mana Spring and the rest of the list above). Spell numbers are Forever's (game files, as WoWSims Forever reads them).
+
+**Talents that change a number** (`/fgs build` lists them all): Healing Light 3/3 (+12% Holy Light, Flash of Light, Holy Shock), Illumination 5/5 (a heal crit gives back 70% of the spell's base cost), Holy Power 5/5 (heal crits x1.75), Reverence 2/2 (30% of Spirit regen goes on while casting), Divine Favor (one sure crit every 2 min), Infusion of Light 2/2 (a Holy Shock crit makes Holy Light 1 sec faster for 15 sec), Oath of Light (on the tank: Holy Light +600, Flash of Light +350, Holy Shock +600), Boundless Light 2/2 (Holy Shock +30% crit off the Oath target), Light's Vigil, Divine Precision 2/2 (+8% Holy spell hit), Divine Intellect 5/5 and Divine Strength 5/5. Spiritual Focus, Precision, Toughness, Sacred Duty and Anticipation are in the build but change nothing here.
+
+**Healing** (WoWSims Forever's Holy preset rotation, raid healing):
+
+| Spell | Heals | Cast, cooldown | Mana |
+|---|---|---|---|
+| Holy Light (rank 9) | 1580 + 71.4% of healing power | 2.5 sec (1.5 with Infusion of Light) | 660 |
+| Flash of Light (rank 6) | 308 + 42.9% | 1.5 sec | 140 |
+| Holy Shock (rank 4) | 768 + 42.9% | instant, 10 sec | 325 |
+| Light's Vigil (rank 3) | the next Holy Shock on the target heals their party (5) for 704 + 14.3% each, with no cooldown | 1.5 sec, 6 sec | 1070 |
+
+- Oath of Light is on the tank from before the pull. While mana is **above 50%**: Light's Vigil on the tank, Holy Shock on the tank (party heal, cooldown reset), then Holy Shock on a raid member: a 13 sec cycle. **Under 50%**: Holy Shock on a raid member on cooldown, no more Vigil. Filler: **Holy Light above 80% mana, Flash of Light below**. Divine Favor + Holy Light on cooldown.
+- The fight is cut in stretches (above 80%, 50 to 80%, under 50%, out of mana) where the rates hold; out of mana, it casts what your regen pays for. So **Intellect** (mana, spell crit), **mp5** and **Spirit** (30% of its regen while casting) are worth what they keep you casting.
+- Crit: heals crit for x1.75, Illumination gives mana back on every heal crit, Holy Shock has +30% crit on raid members (Boundless Light), and its crits keep Infusion of Light up.
+- Holy Light and Flash land on your Oath target 10% of the time by default (one of ten raid members): `/fgs set oath 1` if you heal the tank.
+- Raw healing: overhealing, mana potions, runes and Blessing of Light are not counted.
+- Healing power is read with `GetSpellBonusHealing`. The casting regen on the sheet is split into mp5 and Spirit regen (using the regen while not casting), so the Holy rows get Reverence's 30% even if your own talents don't have it.
+
+**Holy DPS** (vs a level 63 boss): white swings with **Seal of Righteousness** (18.8 x weapon speed x 0.85 for a one-hander or x1.2 for a two-hander, + 10% or 12% of spell damage), **Judgement of Righteousness** every 10 sec (178 + 42.9%, recast the Seal after), **Holy Shock** (348 + 42.9%, spell hit and crit), **Consecration**, **Holy Strike** (normalized to 2.4 for a one-hander) and **Hammer of Wrath** in the execute phase, all on cooldown. Mana runs out in this order: Consecration first (under 10%), then Hammer of Wrath, Holy Shock, Holy Strike, Judgement. Exorcism and Holy Wrath are not in it: on Forever they only hit Undead and Demons. No Vengeance, Two-Handed Weapon Specialization or Seal of Command (Ret talents).
+
+**Weights.** Each row's weights are the change of its own value per point, divided by that of its reference stat (WoWSims Forever's choice: **healing power** for healing, **spell damage** for Holy DPS). For a level 60 Holy in WoWSims Forever's default gear (blues), raid buffs, 120 sec fight (`/fgs weights` gives yours):
+
+| Stat | Healing (1 healing power = 1) | Holy DPS (1 spell damage = 1) |
+|---|---|---|
+| Healing power | 1 | 0 |
+| Damage and healing | 1 | 1 |
+| Spell damage | 0 | 1 |
+| Intellect | 3.4 | 0.89 |
+| Spirit | 0.85 | 0.29 |
+| mp5 | 4.1 | 1.4 |
+| Spell crit 1% | 20 | 1.8 |
+| Spell hit 1% | 0 | 4.4 |
+| Strength | 0 | 0.91 |
+| Agility | 0 | 0.51 |
+| Attack Power | 0 | 0.38 |
+| Melee hit 1% | 0 | 11.3 |
+| Melee crit 1% | 0 | 9.2 |
+| Weapon DPS | 0 | 5.3 |
+
+With that gear the healer is out of mana for half of a 120 sec fight, which is why Intellect, mp5 and crit (Illumination) weigh so much: they turn into casts. More mana or regen brings them down.
+
 ### Effective health
 
 The second dimension: the raw damage a mob has to swing at you, on average, to kill you from full health. Computed at your **real level**, against a **mob of your level** (or the level set with `/fgs set target`).
@@ -193,7 +249,7 @@ The second dimension: the raw damage a mob has to swing at you, on average, to k
 lua5.1 tests/run.lua
 ```
 
-`tests/run.lua` stubs the WoW API (items, equipped slots, character sheet, spellbook, tooltips), loads every file in TOC order, and checks the parser (EN/FR, weapon speed), the model (Vengeance chain against a simulation, hit cap, crit falloff, Champion of the Light, the build's talents, Unsealed Wrath, weapon speed, Hammer of Wrath only when known), spell tooltip parsing (EN/FR), scoring, reading the character (missing API, secret values), commands, saved-variable migration and the full tooltip flow (upgrade, equipped item, Shift details, rings, two-handers, empty slots). CI (GitHub Actions) runs it on every push and pull request.
+`tests/run.lua` stubs the WoW API (items, equipped slots, character sheet, spellbook, tooltips), loads every file in TOC order, and checks the parser (EN/FR, weapon speed, split healing / damage lines), the Holy model (build, rotation, mana stretches, Oath of Light, healing and Holy DPS weights), the model (Vengeance chain against a simulation, hit cap, crit falloff, Champion of the Light, the build's talents, Unsealed Wrath, weapon speed, Hammer of Wrath only when known), spell tooltip parsing (EN/FR), scoring, reading the character (missing API, secret values), commands, saved-variable migration and the full tooltip flow (upgrade, equipped item, Shift details, rings, two-handers, empty slots). CI (GitHub Actions) runs it on every push and pull request.
 
 ### Versions and release tags
 
