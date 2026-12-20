@@ -61,16 +61,17 @@ local K = Model.CONST
 
 local function clamp(x, lo, hi) if x < lo then return lo elseif x > hi then return hi end return x end
 
--- The Holy version of a Ret state (before buffs): Holy talents, Reverence's
--- share of Spirit regen while casting, Divine Precision's spell hit.
+-- The Holy version of a Ret state (before buffs): Holy talents (or those of
+-- `build`: the Shockadin row uses NS.BUILD_SHOCK), Reverence's share of
+-- Spirit regen while casting, Divine Precision's spell hit.
 -- st.regenBase (the regen while not casting, when the game gives it) tells
 -- what share of Spirit regen the sheet's casting regen already holds, so the
 -- mp5 part can be told apart from it.
-function Holy.State(st, talents)
+function Holy.State(st, talents, build)
     local n = {}
     for k, v in pairs(st) do n[k] = v end
     local t = { holyStrike = 1 }
-    for k, v in pairs(NS.BUILD_HOLY.talents) do t[k] = v end
+    for k, v in pairs((build or NS.BUILD_HOLY).talents) do t[k] = v end
     for k, v in pairs(talents or {}) do t[k] = v end
     n.talents = t
     n.spiritCast = (t.reverence or 0) * H.reverencePerRank

@@ -84,6 +84,26 @@ local function holyScenario(base, kind)
 end
 Profile.HolyScenario = holyScenario
 
+-- The Shockadin row: the 21/0/30 build on the Ret model (Holy Shock, Seal of
+-- Command, Vengeance), raid buffs vs a boss. Ret scale: 1 AP = 5 pts. Pinned
+-- weights are for the Ret rows: not used here.
+local function shockScenario(base)
+    local Model, sc0 = NS.Model, NS.SCENARIOS.raid
+    local st = scenarioState(NS.Holy.State(base, nil, NS.BUILD_SHOCK), sc0)
+    local v, parts = Model.Dps(st)
+    local weights = {}
+    for id, w in pairs(NS.RET.weights) do weights[id] = w end
+    for id, w in pairs(Model.Weights(st)) do weights[id] = w end
+    local sc = { label = sc0.label, spec = "shock", kind = "dps", state = st, value = v, dps = v, parts = parts,
+        weights = weights }
+    function sc.dpsDelta(equipped, candidate)
+        local pts, gain = Model.Delta(st, equipped, candidate)
+        return pts, gain
+    end
+    return sc
+end
+Profile.ShockScenario = shockScenario
+
 function Profile.Get()
     if current then return current end
     if not Profile.IsPaladin() then return nil end
@@ -105,8 +125,12 @@ function Profile.Get()
     if db.showHoly ~= false then
         holyHeal, holyDps = holyScenario(base, "heal"), holyScenario(base, "dps")
     end
-    local scenarios = { own, raid }
-    if holyHeal then scenarios = { holyHeal, holyDps, own, raid } end
+    local shock = db.showShock ~= false and shockScenario(base) or nil
+    -- The rows in tooltip order; the Holy and Shockadin ones can be turned off.
+    local scenarios = {}
+    if holyHeal then scenarios[#scenarios + 1] = holyHeal; scenarios[#scenarios + 1] = holyDps end
+    if shock then scenarios[#scenarios + 1] = shock end
+    scenarios[#scenarios + 1] = own; scenarios[#scenarios + 1] = raid
 
     local eh, ehParts = Model.EH(live)
     current = {
@@ -122,6 +146,7 @@ function Profile.Get()
         raid = raid,
         holyHeal = holyHeal,
         holyDps = holyDps,
+        shock = shock,
         scenarios = scenarios,
         weights = own.weights,
         state = own.state,

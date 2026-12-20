@@ -127,3 +127,56 @@ NS.BUILD_HOLY = {
     },
     level = 60,
 }
+
+-- The Shockadin row: WoWSims Forever's "Holy Shock" Retribution preset, 21/0/30
+-- (talent string 05025210221001--0523330110130035). Seal of Command with
+-- Vengeance and Champion of the Light, and Holy Shock (with Divine Favor,
+-- Divine Precision and Reverence) from Holy. It runs on the Ret model
+-- (Model.lua) without Unsealed Wrath.
+NS.BUILD_SHOCK = {
+    name = "21/0/30",
+    talents = {
+        -- Holy (21)
+        divineStrength = 5, reverence = 2, improvedSeals = 5, purifyingPower = 2, divineFavor = 1,
+        holyConduit = 2, divinePrecision = 2, infusionOfLight = 1, holyShock = 1,
+        -- Retribution (30)
+        benediction = 5, improvedJudgement = 2, conviction = 3, sanctifiedJudgement = 3, vindication = 3,
+        sealOfCommand = 1, pursuitOfJustice = 1, sacredArbiter = 1, twoHandSpec = 3, vengeance = 3, champion = 5,
+    },
+    order = {
+        { "holyShock", "Holy Shock" }, { "divineFavor", "Divine Favor" }, { "divinePrecision", "Divine Precision" },
+        { "reverence", "Reverence" }, { "divineStrength", "Divine Strength" }, { "improvedSeals", "Improved Seals" },
+        { "holyConduit", "Holy Conduit" }, { "purifyingPower", "Purifying Power" }, { "infusionOfLight", "Infusion of Light" },
+        { "benediction", "Benediction" }, { "improvedJudgement", "Improved Judgement" }, { "conviction", "Conviction" },
+        { "sanctifiedJudgement", "Sanctified Judgement" }, { "vindication", "Vindication" },
+        { "sealOfCommand", "Seal of Command" }, { "pursuitOfJustice", "Pursuit of Justice" },
+        { "sacredArbiter", "Sacred Arbiter" }, { "twoHandSpec", "Two-Handed Weapon Specialization" },
+        { "vengeance", "Vengeance" }, { "champion", "Champion of the Light" },
+    },
+    effect = {
+        holyShock = "Holy Shock on cooldown: 334-362 Holy +42.9%, spell hit and crit",
+        divineFavor = "one sure-crit Holy Shock every 2 min",
+        divinePrecision = "+4%/rank Holy spell hit (Holy Shock, Consecration)",
+        reverence = "15%/rank of Spirit regen while casting",
+        divineStrength = "Strength from gear x(1 + 2%/rank)",
+        improvedSeals = "Seal of Command and Judgement damage +3%/rank",
+        holyConduit = "Consecration and Hammer of Wrath cost -20%/rank",
+        purifyingPower = "", infusionOfLight = "", vindication = "", pursuitOfJustice = "",
+        benediction = "seals, Holy Strike and Consecration cost -2%/rank",
+        improvedJudgement = "Judgement every 10 - 1/rank sec",
+        conviction = "+2% crit/rank, already counted in your sheet's crit",
+        sanctifiedJudgement = "Judgement gives back 20%/rank of the seal's cost",
+        sealOfCommand = "Seal of Command on every swing (no twist)",
+        sacredArbiter = "Holy Strike +20%",
+        twoHandSpec = "Physical and Holy damage +2%/rank (two-hander)",
+        vengeance = "+1%/rank damage per stack, Holy Shock crits count",
+        champion = "12%/rank of Intellect as spell damage",
+    },
+    maxRank = {
+        divineStrength = 5, reverence = 2, improvedSeals = 5, purifyingPower = 2, divineFavor = 1, holyConduit = 2,
+        divinePrecision = 2, infusionOfLight = 2, holyShock = 1, benediction = 5, improvedJudgement = 2, conviction = 3,
+        sanctifiedJudgement = 3, vindication = 3, sealOfCommand = 1, pursuitOfJustice = 2, sacredArbiter = 1,
+        twoHandSpec = 3, vengeance = 3, champion = 5,
+    },
+    level = 60,
+}

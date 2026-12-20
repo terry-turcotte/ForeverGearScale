@@ -8,6 +8,7 @@ local DEFAULTS = {
     enabled = true,
     showEH = true,  -- the effective health line in the tooltip
     showHoly = true, -- the Holy rows (healing, Holy DPS)
+    showShock = true, -- the Shockadin DPS row
     ignoreEnchants = true,
     debug = false,
     pins = {},      -- stats whose DPS weight you set by hand: { hit = 0, ... }

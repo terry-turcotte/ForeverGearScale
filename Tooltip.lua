@@ -105,10 +105,10 @@ local function ehResult(profile, equipped, candidate, isEquipped)
 end
 
 local HEAL_COLOR = "|cff8fe38f"
-local SPEC_NAME = { holy = "Holy", ret = "Ret" }
+local SPEC_NAME = { holy = "Holy", shock = "Shockadin", ret = "Ret" }
 
--- One line per row: Holy healing, Holy DPS, Ret DPS own buffs, Ret DPS raid
--- buffs. rows[i] = { sc, res, gain, label }. The slot compared against is
+-- One line per row: Holy healing, Holy DPS, Shockadin DPS, Ret DPS own
+-- buffs, Ret DPS raid buffs. rows[i] = { sc, res, gain, label }. The slot compared against is
 -- named on the first row, and on any row whose best slot is another one.
 local function dpsRows(tt, rows, isEquipped)
     local first = rows[1] and rows[1].label

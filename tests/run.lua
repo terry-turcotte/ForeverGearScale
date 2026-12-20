@@ -545,8 +545,9 @@ end)
 test("profile + tooltip: Holy rows", function()
     NS.Profile.Invalidate()
     local p = NS.Profile.Get()
-    eq(#p.scenarios, 4)
-    eq(p.scenarios[1].kind, "heal"); eq(p.scenarios[2].spec, "holy"); eq(p.scenarios[3], p.own); eq(p.scenarios[4], p.raid)
+    eq(#p.scenarios, 5)
+    eq(p.scenarios[1].kind, "heal"); eq(p.scenarios[2].spec, "holy"); eq(p.scenarios[3], p.shock)
+    eq(p.scenarios[4], p.own); eq(p.scenarios[5], p.raid)
     assert(p.holyHeal.value > 0 and p.holyDps.value > 0)
     eq(p.holyHeal.state.heal, 90 + 0, "healing power from the sheet")
     near(p.holyHeal.weights.heal, 1)
@@ -564,10 +565,48 @@ test("profile + tooltip: Holy rows", function()
     assert(NS.Profile.Get().holyHeal.value > p.holyHeal.value, "Oath target gets every Holy Light / Flash")
     NS.Commands.Run("set oath auto")
     NS.Commands.Run("holy off")
-    eq(#NS.Profile.Get().scenarios, 2)
+    eq(#NS.Profile.Get().scenarios, 3)
     assert(not hover(libram):find("Holy", 1, true))
     NS.Commands.Run("holy on")
-    eq(#NS.Profile.Get().scenarios, 4)
+    eq(#NS.Profile.Get().scenarios, 5)
+end)
+
+
+test("shockadin: 21/0/30 build on the Ret model, Holy Shock and its weights", function()
+    local B = NS.BUILD_SHOCK
+    local n, holy = 0, 0
+    for k, v in pairs(B.talents) do
+        n = n + v
+        assert(B.maxRank[k] and v <= B.maxRank[k], k)
+    end
+    eq(n, 51, "21 Holy + 30 Retribution")
+    eq(B.talents.unsealedWrath, nil); eq(B.talents.holyShock, 1); eq(B.talents.vengeance, 3)
+    NS.Profile.Invalidate()
+    local p = NS.Profile.Get()
+    local sc = p.shock
+    eq(sc.spec, "shock"); eq(sc.state.target, 63); eq(sc.state.talents.champion, 5)
+    eq(sc.state.talents.unsealedWrath, nil, "Seal of Command on every swing, no twist")
+    near(sc.state.spellhit, p.live.spellhit + 8, "Divine Precision 2/2")
+    assert(sc.parts.holyShock > 0 and sc.parts.soc > 0 and sc.parts.sor == 0, "Holy Shock, Seal of Command, no Righteousness")
+    near(sc.weights.ap, 5, "Ret scale: 1 AP = 5")
+    assert(sc.weights.spdmg > p.raid.weights.spdmg, "spell damage is worth more with Holy Shock")
+    assert(sc.weights.spellhit > p.raid.weights.spellhit, "spell hit too")
+    -- Holy Shock, Divine Favor: on the Ret model, off for the Ret rows
+    eq(p.raid.parts.holyShock, 0)
+    local st = sc.state
+    local d0, b0 = M.Dps(st)
+    local t = {}
+    for k, v in pairs(st.talents) do t[k] = v end
+    t.divineFavor = 0
+    local x = {}
+    for k, v in pairs(st) do x[k] = v end
+    x.talents = t
+    local _, b1 = M.Dps(x)
+    assert(b1.holyShock < b0.holyShock, "Divine Favor: one sure crit every 2 min")
+    NS.Commands.Run("shock off")
+    eq(NS.Profile.Get().shock, nil); eq(#NS.Profile.Get().scenarios, 4)
+    NS.Commands.Run("shock on")
+    eq(#NS.Profile.Get().scenarios, 5)
 end)
 
 ---------------------------------------------------------------- scoring
@@ -948,7 +987,8 @@ test("profile + tooltip: the weapon's proc is read and scored", function()
     -- hovering Destiny: an upgrade over the same sword without the proc, on both rows
     local out = hover(destiny)
     local _, n = out:gsub("buffs|r[^\n]* || %+%d+%.%d%%", "")
-    eq(n, 2, "both rows gain:\n" .. out)
+    eq(n, 3, "the Ret rows and the Shockadin row gain:\n" .. out)
+    assert(out:find("Shockadin |cff9b8f80raid buffs|r || %+%d"), out)
     EQUIPPED[16], EQUIPPED[17] = oldMH, oldOH
     NS.Profile.Invalidate()
 end)
