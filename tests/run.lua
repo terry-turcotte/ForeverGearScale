@@ -206,6 +206,45 @@ test("parser: caster, weapon and defense lines", function()
     eq(s.spcrit, 1); eq(s.heal, 22); eq(s.def, 7); eq(s.wskill, 5); eq(s.rap, 24); eq(s.ap, nil)
 end)
 
+test("parser: spell damage of another school is worth nothing to a paladin", function()
+    for _, l in ipairs({
+        "Equip: Increases damage done by Arcane spells and effects by up to 21.",
+        "Equip: Increases damage done by Fire spells and effects by up to 21.",
+        "Equip: Increases damage done by Frost spells and effects by up to 21.",
+        "Equip: Increases damage done by Nature spells and effects by up to 21.",
+        "Equip: Increases damage done by Shadow spells and effects by up to 21.",
+        "Équipé : Augmente de 21 au maximum les dégâts infligés par les sorts et effets des Arcanes.",
+        "Équipé : Augmente de 21 au maximum les dégâts infligés par les sorts et effets d'Ombre.",
+    }) do
+        local s, miss = NS.Parser.Parse({ "Cape", l })
+        eq(next(s), nil, l); eq(#miss, 0, l)
+    end
+    for _, l in ipairs({
+        "Equip: Increases damage done by Holy spells and effects by up to 21.",
+        "Equip: Increases damage done by magical spells and effects by up to 21.",
+        "Équipé : Augmente de 21 au maximum les dégâts infligés par les sorts et effets du Sacré.",
+    }) do
+        eq(NS.Parser.Parse({ "Cape", l }).spdmg, 21, l)
+    end
+end)
+
+test("tooltip: an Arcane damage cape is a DPS loss against Strength and Agility", function()
+    local gargoyle = item(13397, "INVTYPE_CLOAK", { "Stoneskin Gargoyle Cape", "Back", "44 Armor", "+7 Strength",
+        "+8 Agility", "+14 Stamina", "+50 Armor" })
+    local archivist = item(13386, "INVTYPE_CLOAK", { "Archivist Cape of Arcane Wrath", "Back", "43 Armor",
+        "Equip: Restores 4 Mana per 5 sec.",
+        "Equip: Increases damage done by Arcane spells and effects by up to 21." })
+    local old = EQUIPPED[15]
+    EQUIPPED[15] = gargoyle
+    NS.Profile.Invalidate()
+    local out = hover(archivist)
+    if os.getenv("SHOW") then print_real(out) end
+    EQUIPPED[15] = old
+    NS.Profile.Invalidate()
+    local _, n = out:gsub("DPS|r[^\n]* || %-%d+%.%d%%", "")
+    eq(n, 4, "every DPS row loses:\n" .. out)
+end)
+
 test("parser: expertise (Soulforge) is not dodge", function()
     local s = NS.Parser.Parse({
         "Soulforge Spaulders", "+10 Strength", "+11 Stamina", "+11 Intellect",

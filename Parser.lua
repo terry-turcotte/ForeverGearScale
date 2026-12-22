@@ -43,6 +43,14 @@ local function isEffect(l)
         or l:match("^chance on hit%s*:") or l:match("^chances quand vous touchez%s*:")
 end
 
+-- Spell damage of a school paladins have no spells in ("damage done by Arcane
+-- spells and effects"): only Holy lines and all-school lines are worth
+-- anything to them.
+local function offSchool(l)
+    return has(l, "arcane", "fire", "frost", "nature", "shadow", "feu", "givre", "ombre")
+        and not has(l, "holy", "sacré")
+end
+
 -- Returns stats, misses (list of "Equip:" lines that were not understood).
 function Parser.Parse(lines)
     local out, miss = {}, {}
@@ -126,7 +134,8 @@ function Parser.Parse(lines)
                             id = "heal"
                         elseif (has(l, "damage done by", "dégâts infligés par", "dégâts des sorts", "dégâts de vos sorts"))
                             and (spell or has(l, "magi")) then
-                            id = "spdmg"
+                            -- understood, but worth nothing: not a "not scored" effect
+                            if offSchool(l) then done = true else id = "spdmg" end
                         elseif has(l, "mana per 5", "mana every 5", "mana toutes les 5", "mana par 5") then
                             id = "mp5"
                         elseif has(l, "health per 5", "health every 5", "vie toutes les 5", "vie par 5") then
