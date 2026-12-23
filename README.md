@@ -123,9 +123,10 @@ sequenceDiagram
 | `Data/Stats.lua` | Stat ids and names, the same as the web page | no |
 | `Data/Buffs.lua` | **The two DPS rows**: the buffs (spell ids, amounts) of the own-buffs and raid-buffs scenarios, and the boss and mob armor | no |
 | `Data/Procs.lua` | **Weapon procs** the model counts (item and enchant ids, stats, duration, procs per minute) | no |
+| `Data/Sets.lua` | **Item sets**: how many pieces each bonus needs, by set id (from Wowhead's WoW Forever sets) | no |
 | `Data/Build.lua` | **The talent builds**: Ret 12/8/31, Holy 35/16/0 and Shockadin 21/0/30, with ranks, what each one does, max ranks. The models always play a level 60 | no |
 | `Data/Presets.lua` | **Fallback Ret DPS weights** (`NS.RET`), the web page's numbers, used only for stats the model doesn't cover | no |
-| `Parser.lua` | Tooltip text to stats, English and French, including Forever's "healing done by up to 35 and damage done by up to 12" lines (two stats). Spell damage of one school counts only when it is Holy. Skips set bonuses, flavor text, *Use:* and *Chance on hit:* (counted as "not scored") | no |
+| `Parser.lua` | Tooltip text to stats, English and French, including Forever's "healing done by up to 35 and damage done by up to 12" lines (two stats). Spell damage of one school counts only when it is Holy. Set bonuses are read apart from the item's own stats. Skips flavor text, *Use:* and *Chance on hit:* (counted as "not scored") | no |
 | `ItemStats.lua` | Link to stats, with a cache. Removes enchants and gems so the equipped piece isn't favoured by its enchant | through Compat |
 | `Model.lua` | **Ret damage model**: attack tables, Seal of Command, Holy Strike, Judgement, Hammer of Wrath, Vengeance stacks. Gives live weights and the exact DPS change of a swap | no |
 | `HolyModel.lua` | **Holy model**: healing per second (WoWSims Forever's Holy rotation, mana by stretches) and Holy DPS (Seal of Righteousness rotation), their live weights and exact swap changes | no |
@@ -144,6 +145,7 @@ Logic files (`Parser`, `Model`, `HolyModel`, `Scoring`, `Data/*`) never touch th
 - **Delta** comes from the model: DPS with the new piece (your sheet − the equipped piece + the candidate) minus DPS now. The tooltip shows it as points (1 AP = 5 pts) and as real DPS with the % of your current DPS. Pinned stats use their weight instead.
 - **Verdict**: *Upgrade* or *Downgrade* when the delta is more than 1% of the score (and at least 3 points), otherwise *Sidegrade*. The tooltip does not show the verdict: it shows only the DPS change in % of your current DPS, in green or red.
 - **Effective health** line: the item's EH score (Σ stat × EH weight) on both sides, and the exact EH change of the swap with the % of your current EH. It does not change the verdict, which stays DPS. It is hidden when neither item has a defensive stat.
+- **Set bonuses**: a swap that breaks or completes a set bonus counts that bonus in every row, and the tooltip names it ("Set bonus lost Lightforge Armor (3)"). Hovering what you wear includes the bonuses you would lose without it. Only plain, permanent stats are scored; procs, bonuses against one creature type and changes to a spell are listed as "not scored". The game doesn't say how many pieces an active bonus needs, so that comes from `Data/Sets.lua`, or from the numbered lines the addon has seen; a set found in neither shows "may change".
 - Rings and trinkets are compared with both equipped pieces, and the slot with the best delta is shown ("vs Ring 2"). Hovering what you wear shows what it is worth over an empty slot.
 
 ### Scale (weights)

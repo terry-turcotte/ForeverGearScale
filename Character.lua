@@ -150,7 +150,7 @@ function Character.Read(fight, overrides)
         local s = link and NS.ItemStats.Get(link)
         exp = exp + (s and s.exp or 0)
     end
-    st.exp = exp
+    st.exp = exp + (NS.ItemStats.ActiveSetStats().exp or 0)
 
     local wdps, wspeed, procs, twoHand = mainHand()
     st.procs = procs or {}

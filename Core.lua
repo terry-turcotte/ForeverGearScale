@@ -13,6 +13,7 @@ local DEFAULTS = {
     debug = false,
     pins = {},      -- stats whose DPS weight you set by hand: { hit = 0, ... }
     fight = {},     -- { target = 63, judge = 9, execute = 0.2, oath = 0.5 } (only what you changed)
+    sets = {},      -- pieces each set bonus needs, seen in tooltips: { [set name] = { 2, 3, 4 } }
     talents = {},   -- ranks changed from the build (Data/Build.lua): { improvedSeals = 3, holyStrike = 0 }
 }
 

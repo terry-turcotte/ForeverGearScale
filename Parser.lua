@@ -32,7 +32,8 @@ local function percent(l) return tonum(l:match("(%d+[%.,]?%d*)%s*%%")) end
 -- Lines that never carry stats we score.
 local function skipped(raw, l)
     if raw:sub(1, 1) == '"' then return true end                        -- flavor text
-    if l:match("^%(%d%)") then return true end                          -- "(2) Set: ..."
+    if l:match("^%(%d+%)") then return true end                         -- "(2) Set: ..."
+    if l:match("%(%d+/%d+%)$") then return true end                     -- "Lightforge Armor (3/8)"
     if l:match("^set%s*:") or l:match("^ensemble%s*:") then return true end
     return false
 end
@@ -170,6 +171,109 @@ function Parser.Parse(lines)
         end
     end
     return out, miss
+end
+
+-- Set bonuses that are a plain, permanent stat. Anything else (procs, "when
+-- fighting Undead", changes to one spell) must not count as one, so only
+-- texts that match a whole pattern here are read. N is a number.
+local PLAIN = {
+    "increases damage and healing done by magical spells and effects by up to N",
+    "increases damage done by magical spells and effects by up to N",
+    "increases damage done by holy spells and effects by up to N",
+    "increases healing done by spells and effects by up to N",
+    "increases healing done by spells and effects by up to N and damage done by spells and effects by up to N",
+    "increases healing done by up to N and damage done by up to N for all magical spells and effects",
+    "improves your chance to get a critical strike by N%",
+    "improves your chance to get a critical strike with melee attacks by N%",
+    "improves your chance to get a critical strike with spells by N%",
+    "increases spell critical strike chance by N%",
+    "improves your chance to hit by N%", "improves your chance to hit with spells by N%",
+    "increases your chance to dodge an attack by N%", "increases your chance to parry an attack by N%",
+    "increases your chance to block attacks with a shield by N%",
+    "increases the block value of your shield by N",
+    "reduces the chance for your attacks to be dodged or parried by N%",
+    "reduces the chance for your melee attacks to be dodged or parried by N%",
+    "your melee attacks have N% less chance to be dodged or parried",
+    "increased defense +N", "increases defense by N",
+    "restores N mana per 5 sec", "restores N health per 5 sec",
+    -- French
+    "augmente les dégâts et les soins produits par les sorts et effets magiques de N au maximum",
+    "augmente les soins prodigués d'un maximum de N et les dégâts d'un maximum de N pour tous les sorts et effets magiques",
+    "améliore vos chances d'infliger un coup critique de N%", "augmente vos chances d'infliger un coup critique de N%",
+    "augmente de N% vos chances d'infliger un coup critique avec vos attaques en mêlée",
+    "augmente vos chances d'infliger un coup critique avec vos sorts de N%",
+    "améliore vos chances de toucher de N%", "augmente vos chances de toucher de N%",
+    "augmente vos chances d'esquiver une attaque de N%",
+    "augmente vos chances de bloquer les attaques avec un bouclier de N%",
+    "réduit les chances que vos attaques soient esquivées ou parées de N%",
+    "défense augmentée de N",
+    "rend N points de mana toutes les 5 sec", "rend N points de mana toutes les 5 secondes",
+    "rend N points de vie toutes les 5 sec",
+}
+-- Patterns the item parser doesn't read right on its own: their stats, in order.
+local PLAIN_STATS = {
+    { "increases your chance to hit with spells and attacks by N%", { "hit", "spellhit" } },
+    { "increases your critical strike chance with spells and attacks by N%", { "crit", "spcrit" } },
+    { "+N attack power and up to N increased healing from spells", { "ap" }, { "heal" } },
+    { "+N attack power, up to N increased damage from spells, and up to N increased healing from spells",
+        { "ap" }, { "spdmg" }, { "heal" } },
+}
+local PLUS = {   -- what may follow "+15 "
+    ["strength"] = "str", ["agility"] = "agi", ["stamina"] = "sta", ["intellect"] = "int", ["spirit"] = "spi",
+    ["attack power"] = "ap", ["armor"] = "armor", ["all resistances"] = "allres",
+    ["en force"] = "str", ["à la force"] = "str", ["en agilité"] = "agi", ["en endurance"] = "sta",
+    ["en intelligence"] = "int", ["en esprit"] = "spi", ["à la puissance d'attaque"] = "ap",
+    ["à l'armure"] = "armor", ["à toutes les résistances"] = "allres",
+}
+local function pattern(s)
+    s = s:gsub("[%+%-%.%%%(%)]", "%%%0"):gsub("N", "(%%d+%%.?%%d*)")
+    return "^" .. s .. "$"
+end
+for i, s in ipairs(PLAIN) do PLAIN[i] = pattern(s) end
+for _, e in ipairs(PLAIN_STATS) do e[1] = pattern(e[1]) end
+
+-- Stats of a set bonus text (without "Set:"); nil when it isn't a plain stat.
+function Parser.SetBonus(text)
+    local l = text:lower():gsub("’", "'"):gsub("\194\160", " "):gsub("\226\128\175", " ")
+        :gsub("(%d),(%d)", "%1.%2"):gsub("%s+", " "):gsub(" %%", "%%"):gsub("^ ", ""):gsub("[%. ]+$", "")
+    local n, what = l:match("^%+ ?(%d+) (.+)$")
+    if n and PLUS[what] then return { [PLUS[what]] = tonumber(n) } end
+    for _, e in ipairs(PLAIN_STATS) do
+        local v = { l:match(e[1]) }
+        if v[1] then
+            local out = {}
+            for i, x in ipairs(v) do
+                for _, id in ipairs(e[i + 1]) do out[id] = tonumber(x) end
+            end
+            return out
+        end
+    end
+    for _, p in ipairs(PLAIN) do
+        if l:match(p) then
+            local out = Parser.Parse({ "", l })
+            return next(out) and out or nil
+        end
+    end
+end
+
+-- The item set part of a tooltip: { name, bonuses = { { pieces, text, stats } } },
+-- or nil. `pieces` is nil for an active bonus (the game doesn't number it),
+-- `stats` for a bonus that isn't a plain stat.
+function Parser.Set(lines)
+    local name
+    local bonuses = {}
+    for i, raw in ipairs(lines) do
+        raw = raw:gsub("^%s+", ""):gsub("%s+$", "")
+        local n = i > 1 and raw:match("^(.-)%s*%(%d+/%d+%)$")
+        if n and n ~= "" then name = name or n end
+        local pieces, rest = raw:match("^%((%d+)%)%s*(.*)$")
+        local word, text = (rest or raw):match("^(%a+)[%s\194\160]*:[%s\194\160]*(.+)$")
+        word = word and word:lower()
+        if word == "set" or word == "ensemble" then
+            bonuses[#bonuses + 1] = { pieces = tonumber(pieces), text = text, stats = Parser.SetBonus(text) }
+        end
+    end
+    if name and #bonuses > 0 then return { name = name, bonuses = bonuses } end
 end
 
 -- Spell tooltip text -> { base = average damage, weapon = share of weapon
