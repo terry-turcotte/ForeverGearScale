@@ -25,6 +25,14 @@ function C.GetEquipLoc(link)
     return equipLoc
 end
 
+-- Item set id of an item link (Data/Sets.lua's key); nil if none or unknown.
+function C.GetSetID(link)
+    local f = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+    if not f then return nil end
+    local ok, id = pcall(function() return (select(16, f(link))) end)
+    if ok and type(id) == "number" and not C.IsSecret(id) then return id end
+end
+
 -- Item currently shown in a tooltip.
 function C.GetTooltipItem(tooltip)
     if TooltipUtil and TooltipUtil.GetDisplayedItem then

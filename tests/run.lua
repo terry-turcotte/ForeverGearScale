@@ -1032,5 +1032,166 @@ test("profile + tooltip: the weapon's proc is read and scored", function()
     NS.Profile.Invalidate()
 end)
 
+---------------------------------------------------------------- set bonuses
+local function lightforge(have, own)   -- the tooltip as the game shows it with `have` pieces worn
+    local L = {}
+    for _, l in ipairs(own) do L[#L + 1] = l end
+    L[#L + 1] = "Lightforge Armor (" .. have .. "/8)"
+    L[#L + 1] = "  Lightforge Belt"
+    for _, b in ipairs({ { 2, "+8 All Resistances." },
+        { 3, "Increases damage and healing done by magical spells and effects by up to 18." },
+        { 4, "When struck by a harmful spell, has a 7% chance of Silencing the caster for 3 sec." },
+        { 5, "Chance on melee autoattack and spellcast to increase your damage and healing done by magical spells and effects by up to 65 for 10 sec." },
+        { 6, "Restores 8 mana per 5 sec." } }) do
+        L[#L + 1] = (have >= b[1] and "" or "(" .. b[1] .. ") ") .. "Set: " .. b[2]
+    end
+    return L
+end
+local GAUNTLETS = { "Lightforge Gauntlets", "Hands", "386 Armor", "+14 Strength", "+9 Stamina", "+5 Intellect", "+14 Spirit" }
+
+-- Wear `n` Lightforge pieces (gauntlets first), run fn, put everything back.
+local function wearing(n, setID, fn)
+    local old, oldInfo = {}, C_Item.GetItemInfo
+    for i = 1, 19 do old[i], EQUIPPED[i] = EQUIPPED[i], nil end
+    NS.db.sets = {}
+    NS.ItemStats.ClearCache()
+    C_Item.GetItemInfo = function(link)
+        if link:find("item:167") and setID then return "x", nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, setID end
+    end
+    local slots = { { 10, 16724, "INVTYPE_HAND" }, { 6, 16723, "INVTYPE_WAIST" }, { 3, 16729, "INVTYPE_SHOULDER" }, { 9, 16722, "INVTYPE_WRIST" } }
+    for i = 1, n do
+        local s = slots[i]
+        EQUIPPED[s[1]] = item(s[2], s[3], lightforge(n, i == 1 and GAUNTLETS or { "Lightforge piece " .. i, "+1 Strength" }))
+    end
+    NS.Profile.Invalidate()
+    local ok, err = pcall(fn)
+    for i = 1, 19 do EQUIPPED[i] = old[i] end
+    C_Item.GetItemInfo = oldInfo
+    NS.db.sets = {}
+    NS.ItemStats.ClearCache(); NS.Profile.Invalidate()
+    if not ok then error(err, 0) end
+end
+local GRIPS = { "Death Grips", "Hands", "404 Armor", "+22 Strength", "Equip: Improves your chance to hit by 0.5%." }
+
+test("parser: the set name and bonuses are not the item's stats", function()
+    local s = NS.Parser.Parse(lightforge(3, GAUNTLETS))
+    eq(s.armor, 386, "'Lightforge Armor (3/8)' is not 3 armor"); eq(s.spboth, nil); eq(s.allres, nil)
+    local set = NS.Parser.Set(lightforge(3, GAUNTLETS))
+    eq(set.name, "Lightforge Armor"); eq(#set.bonuses, 5)
+    eq(set.bonuses[2].pieces, nil); eq(set.bonuses[2].stats.spboth, 18)
+    eq(set.bonuses[4].pieces, 5); eq(set.bonuses[4].stats, nil, "a proc is not +65 spell damage")
+    eq(set.bonuses[5].stats.mp5, 8)
+    eq(NS.Parser.Set(GRIPS), nil)
+end)
+
+test("parser: only plain stats count as a set bonus", function()
+    local function one(text, want)
+        local s = NS.Parser.SetBonus(text)
+        assert(s, "not read: " .. text)
+        for k, v in pairs(want) do near(s[k] or 0, v, text .. " " .. k) end
+        for k in pairs(s) do assert(want[k], text .. ": extra " .. k) end
+    end
+    one("+40 Attack Power.", { ap = 40 })
+    one("+200 Armor.", { armor = 200 })
+    one("Improves your chance to get a critical strike with melee attacks by 1.0%.", { crit = 1 })
+    one("Improves your chance to get a critical strike with spells by 1.0%.", { spcrit = 1 })
+    one("Reduces the chance for your attacks to be dodged or parried by 2%.", { exp = 2 })
+    one("Increases your chance to hit with spells and attacks by 3%.", { hit = 3, spellhit = 3 })
+    one("Increases healing done by up to 44 and damage done by up to 15 for all magical spells and effects.", { heal = 44, spdmg = 15 })
+    one("+40 Attack Power, up to 23 increased damage from spells, and up to 44 increased healing from spells.", { ap = 40, spdmg = 23, heal = 44 })
+    one("Increased Defense +15.", { def = 15 })
+    one("+8 à toutes les résistances.", { allres = 8 })
+    one("+40 à la puissance d’attaque.", { ap = 40 })
+    one("Améliore vos chances d’infliger un coup critique de 1.5 %.", { crit = 1.5 })
+    one("Augmente vos chances d’infliger un coup critique avec vos sorts de 1,0 %.", { spcrit = 1 })
+    one("Augmente les dégâts et les soins produits par les sorts et effets magiques de 47 au maximum.", { spboth = 47 })
+    one("Augmente les soins prodigués d’un maximum de 44 et les dégâts d’un maximum de 15 pour tous les sorts et effets magiques.", { heal = 44, spdmg = 15 })
+    one("Réduit les chances que vos attaques soient esquivées ou parées de 2 %.", { exp = 2 })
+    one("Rend 8 points de mana toutes les 5 secondes.", { mp5 = 8 })
+    one("Défense augmentée de 15.", { def = 15 })
+    for _, t in ipairs({
+        "Chance on melee attack to increase your damage and healing done by magical spells and effects by up to 65 for 10 sec.",
+        "+30 Attack Power against Humanoids.", "Increases the critical strike chance of Holy Shock by 5%.",
+        "Increases the chance of triggering a Judgement of Light heal by 10%.",
+        "Your Hand of Reckoning ability never misses, and your chance to be Dodged or Parried is reduced by 2%.",
+        "Increases damage done to Dragonkin by magical spells and effects by up to 53.",
+        "4% chance to parry the next attack after a block.",
+        "+30 de puissance d’attaque contre les morts-vivants.",
+        "Augmente de 10% les chances de déclencher un Jugement de lumière.",
+    }) do eq(NS.Parser.SetBonus(t), nil, t) end
+end)
+
+test("tooltip: breaking 3/8 Lightforge costs its 18 spell damage and healing", function()
+    wearing(3, 188, function()
+        local grips = item(18722, "INVTYPE_HAND", GRIPS)
+        local lost, gained, list = NS.ItemStats.SetChanges({ EQUIPPED[10] }, grips)
+        eq(lost.spboth, 18); eq(lost.allres, nil, "still 2 pieces"); eq(next(gained), nil); eq(#list, 1)
+        local out = hover(grips)
+        if os.getenv("SHOW") then print_real(out) end
+        assert(out:find("Set bonus|r lost |cff9b8f80Lightforge Armor (3)|r || +18 Spell dmg + healing", 1, true), out)
+        -- the row is the model's swap with the 18 in it
+        local sc = NS.Profile.Get().holyHeal
+        local g, c = NS.ItemStats.Get(EQUIPPED[10]), NS.ItemStats.Get(grips)
+        eq(g.spboth, nil, "the cached item stats are untouched")
+        local _, plain = sc.dpsDelta(g, c)
+        local _, full = sc.dpsDelta(NS.ItemStats.Plus(g, { spboth = 18 }), c)
+        assert(full < plain, "worse with the bonus lost")
+        local shown = tonumber(out:match("Heal|r Holy [^\n]* || (%-?[%d%.]+)%%"))
+        assert(math.abs(shown - full / sc.value * 100) < 0.15, "row " .. shown .. " vs " .. full / sc.value * 100)
+        -- hovering the worn gauntlets shows the bonus they hold up
+        out = hover(EQUIPPED[10])
+        assert(out:find("Set bonus|r |cff9b8f80Lightforge Armor (3)|r || +18", 1, true), out)
+    end)
+end)
+
+test("sets: completing, swapping inside a set, procs, same item twice", function()
+    wearing(2, 188, function()
+        local bracers = item(16722, "INVTYPE_WRIST", lightforge(2, { "Lightforge Bracers", "+7 Strength" }))
+        local lost, gained = NS.ItemStats.SetChanges({}, bracers)
+        eq(gained.spboth, 18); eq(next(lost), nil)
+        local other = item(16799, "INVTYPE_HAND", lightforge(2, { "Other Lightforge Gauntlets", "+7 Strength" }))
+        local _, _, list = NS.ItemStats.SetChanges({ EQUIPPED[10] }, other)
+        eq(#list, 0, "one piece for another")
+        _, gained = NS.ItemStats.SetChanges({}, EQUIPPED[10])
+        eq(next(gained), nil, "the same item twice is one piece")
+    end)
+    wearing(4, 188, function()
+        local lost, _, list = NS.ItemStats.SetChanges({ EQUIPPED[10] })
+        eq(next(lost), nil); eq(list[1].pieces, 4); eq(list[1].stats, nil)
+        assert(hover(item(18722, "INVTYPE_HAND", GRIPS)):find("Lightforge Armor (4)|r || not scored", 1, true))
+    end)
+end)
+
+test("sets: without the set id, pieces are learned from numbered lines", function()
+    wearing(3, nil, function()
+        local grips = item(18722, "INVTYPE_HAND", GRIPS)
+        assert(hover(grips):find("Set bonus|r may change", 1, true), "unknown: says so")
+        -- seen once with nothing worn: all numbered
+        NS.ItemStats.Get(item(16725, "INVTYPE_FEET", lightforge(0, { "Lightforge Boots", "+8 Strength" })))
+        eq(table.concat(NS.db.sets["Lightforge Armor"], ","), "2,3,4,5,6")
+        eq(NS.ItemStats.SetChanges({ EQUIPPED[10] }, grips).spboth, 18)
+    end)
+end)
+
+test("character: expertise from an active set bonus is counted", function()
+    wearing(2, 188, function()
+        for _, slot in ipairs({ 10, 6 }) do
+            local l = ITEMS[EQUIPPED[slot]].lines
+            for i, t in ipairs(l) do
+                if t:find("All Resistances") then l[i] = "Set: Reduces the chance for your attacks to be dodged or parried by 2%." end
+            end
+        end
+        NS.ItemStats.ClearCache(); NS.Profile.Invalidate()
+        near(NS.Profile.Get().live.exp, 2)
+    end)
+end)
+
+test("data: set pieces go up in order", function()
+    eq(table.concat(NS.SET_PIECES[188], ","), "2,3,4,5,6"); eq(table.concat(NS.SET_PIECES[516], ","), "2,4,6,8")
+    for id, p in pairs(NS.SET_PIECES) do
+        for i = 2, #p do assert(p[i] >= p[i - 1], "set " .. id) end
+    end
+end)
+
 print_real(string.format("%d passed, %d failed", passed, failed))
 os.exit(failed == 0 and 0 or 1)

@@ -122,7 +122,25 @@ local function dpsRows(tt, rows, isEquipped)
     end
 end
 
-local function render(tt, profile, rows, missCount, isEquipped, eh)
+-- One line per set bonus the swap breaks or completes (on a worn item: the
+-- ones it holds up). Their stats are in every row; procs and the like aren't.
+local function setLines(tt, changes, isEquipped)
+    for _, x in ipairs(changes or {}) do
+        local what = x.change == "unknown" and "may change" or (isEquipped and "" or x.change)
+        local left = "  " .. GOLD .. "Set bonus|r " .. (what ~= "" and (what .. " ") or "")
+            .. GREY .. x.set .. (x.pieces and (" (" .. x.pieces .. ")") or "") .. "|r"
+        local right = {}
+        for _, s in ipairs(NS.STATS) do
+            local v = x.stats and x.stats[s.id]
+            if v then right[#right + 1] = fmtStat(v) .. " " .. s.name end
+        end
+        local c = COLOR.even
+        if #right > 0 and not isEquipped then c = COLOR[x.change == "lost" and "loss" or "gain"] end
+        tt:AddDoubleLine(left, #right > 0 and table.concat(right, ", ") or "not scored", 1, 1, 1, c[1], c[2], c[3])
+    end
+end
+
+local function render(tt, profile, rows, missCount, isEquipped, eh, changes)
     addSpacer(tt)
     local header = GOLD .. "Gear Scale|r " .. GREY .. "· " .. (profile.specName or "?") .. "|r"
     local fight = string.format("%d sec fight", (profile.state.fight and profile.state.fight.length) or 120)
@@ -132,6 +150,7 @@ local function render(tt, profile, rows, missCount, isEquipped, eh)
         if eh then
             tt:AddDoubleLine("  " .. EH_COLOR .. "Effective health|r", fmtEH(eh.D, profile.eh), 1, 1, 1, 1, 1, 1)
         end
+        setLines(tt, changes, true)
         return
     end
 
@@ -142,6 +161,7 @@ local function render(tt, profile, rows, missCount, isEquipped, eh)
         tt:AddDoubleLine("  " .. EH_COLOR .. "Effective health|r " .. GREY .. fmt(eh.A) .. " > " .. fmt(eh.B) .. "|r",
             fmtEH(eh.D, profile.eh), 1, 1, 1, ec[1], ec[2], ec[3])
     end
+    setLines(tt, changes, false)
 
     if IsShiftKeyDown() then
         -- the stats that move the first row most that has any (Holy
@@ -205,13 +225,16 @@ local function onItemTooltip(tt)
     local candidate, candMiss = ItemStats.Get(link)
     if not candidate then return end
 
-    -- Hovering something you already wear: just show its scores.
+    -- Hovering something you already wear: just show its scores, with the
+    -- set bonuses you would lose without it.
     local key = ItemStats.Key(link)
     for _, o in ipairs(opts) do
         for _, l in ipairs(o.links) do
             if ItemStats.Key(l) == key then
-                render(tt, profile, scenarioRows(profile, nil, candidate, true), 0, true,
-                    ehResult(profile, {}, candidate, true))
+                local lost, _, changes = ItemStats.SetChanges({ l })
+                local worth = ItemStats.Plus(candidate, lost)
+                render(tt, profile, scenarioRows(profile, nil, worth, true), 0, true,
+                    ehResult(profile, {}, worth, true), changes)
                 tt:Show()
                 return
             end
@@ -223,11 +246,16 @@ local function onItemTooltip(tt)
     -- Ret in the other). Effective health goes with the first row's slot.
     -- A tie (an item with nothing for that row) goes to the slot the rows
     -- gain most in, all together.
-    local best, firstEq
+    -- Set bonuses the swap breaks count with the old item, those it
+    -- completes with the new one.
+    local best, firstEq, firstCand, firstChanges
     for _, o in ipairs(opts) do
         local eq = ItemStats.Sum(o.links)
         if eq then
-            local rows = scenarioRows(profile, eq, candidate, false)
+            local lost, gained, changes = ItemStats.SetChanges(o.links, link)
+            eq = ItemStats.Plus(eq, lost)
+            local cand = ItemStats.Plus(candidate, gained)
+            local rows = scenarioRows(profile, eq, cand, false)
             local total = 0
             for _, r in ipairs(rows) do
                 local v = r.sc.value or r.sc.dps
@@ -239,13 +267,13 @@ local function onItemTooltip(tt)
                 local b = best[i]
                 if not b or r.res.D > b.res.D + 1e-9 or (math.abs(r.res.D - b.res.D) <= 1e-9 and total > b.total) then
                     best[i] = r
-                    if i == 1 then firstEq = eq end
+                    if i == 1 then firstEq, firstCand, firstChanges = eq, cand, changes end
                 end
             end
         end
     end
     if not best then return end
-    render(tt, profile, best, #candMiss, false, ehResult(profile, firstEq, candidate, false))
+    render(tt, profile, best, #candMiss, false, ehResult(profile, firstEq, firstCand, false), firstChanges)
     tt:Show()   -- resize to fit the new lines
 end
 

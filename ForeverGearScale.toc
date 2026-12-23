@@ -13,6 +13,7 @@ Data\Presets.lua
 Data\Build.lua
 Data\Buffs.lua
 Data\Procs.lua
+Data\Sets.lua
 Parser.lua
 ItemStats.lua
 Model.lua
