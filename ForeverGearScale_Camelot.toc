@@ -2,7 +2,7 @@
 ## Title: Forever Gear Scale
 ## Notes: Paladin gear calculator: Holy healing, Holy DPS, Shockadin DPS and Retribution DPS with live stat weights from your character sheet, and the change of every item right in its tooltip.
 ## Author: Les Patriotes d'Azeroth
-## Version: 0.2.0-beta.8
+## Version: 0.2.0-beta.9
 ## X-License: MIT
 ## IconTexture: Interface\Icons\INV_Misc_Gear_01
 ## SavedVariables: ForeverGearScaleDB
