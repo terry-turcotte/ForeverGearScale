@@ -125,7 +125,7 @@ sequenceDiagram
 | `Data/Procs.lua` | **Weapon procs** the model counts (item and enchant ids, stats, duration, procs per minute) | no |
 | `Data/Build.lua` | **The talent builds**: Ret 12/8/31, Holy 35/16/0 and Shockadin 21/0/30, with ranks, what each one does, max ranks. The models always play a level 60 | no |
 | `Data/Presets.lua` | **Fallback Ret DPS weights** (`NS.RET`), the web page's numbers, used only for stats the model doesn't cover | no |
-| `Parser.lua` | Tooltip text to stats, English and French, including Forever's "healing done by up to 35 and damage done by up to 12" lines (two stats). Skips set bonuses, flavor text, *Use:* and *Chance on hit:* (counted as "not scored") | no |
+| `Parser.lua` | Tooltip text to stats, English and French, including Forever's "healing done by up to 35 and damage done by up to 12" lines (two stats). Spell damage of one school counts only when it is Holy. Skips set bonuses, flavor text, *Use:* and *Chance on hit:* (counted as "not scored") | no |
 | `ItemStats.lua` | Link to stats, with a cache. Removes enchants and gems so the equipped piece isn't favoured by its enchant | through Compat |
 | `Model.lua` | **Ret damage model**: attack tables, Seal of Command, Holy Strike, Judgement, Hammer of Wrath, Vengeance stacks. Gives live weights and the exact DPS change of a swap | no |
 | `HolyModel.lua` | **Holy model**: healing per second (WoWSims Forever's Holy rotation, mana by stretches) and Holy DPS (Seal of Righteousness rotation), their live weights and exact swap changes | no |
